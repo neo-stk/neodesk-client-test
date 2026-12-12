@@ -112,8 +112,8 @@ Set-Service seclogon -StartupType Manual -ErrorAction SilentlyContinue
 Start-Service seclogon -ErrorAction SilentlyContinue
 Info 'Secondary Logon' (Get-Service seclogon).Status
 try { Start-Process -Credential $cred -LoadUserProfile -FilePath cmd.exe -ArgumentList '/c', 'exit' -Wait -WindowStyle Hidden -WorkingDirectory C:\ }
-catch { Info 'the viewer account's first start' $_.Exception.Message }
-Info 'the viewer account's profile' (Test-Path 'C:\Users\ndviewer\AppData\Roaming')
+catch { Info "the viewer account's first start" $_.Exception.Message }
+Info "the viewer account's profile" (Test-Path 'C:\Users\ndviewer\AppData\Roaming')
 Write-Options 'C:\Users\ndviewer\AppData\Roaming' $quiet
 & icacls.exe 'C:\Users\ndviewer\AppData\Roaming\NeoDesk Desktop' /grant 'ndviewer:(OI)(CI)F' /T | Out-Null
 
