@@ -2974,7 +2974,8 @@ def win_portable_sessions(c):
     info("p: the portable program's ID", device_id)
     if not device_id:
         return
-    approve_if_waiting(c, "p", device_id)
+    status, answer = c.json("POST", f"/api/enrollment/approve/{device_id}", {})
+    info("p: the console approves the waiting program", f"HTTP {status} {json.dumps(answer)[:200]}")
     check("p: the portable program is online at the server", online(device_id, 180), short(peer(device_id), ("id", "last_online", "hostname")))
     for n in (1, 2):
         label = f"portable-{MODE}-{n}"
