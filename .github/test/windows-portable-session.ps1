@@ -143,8 +143,12 @@ for ($n = 1; $n -le $sessions; $n++) {
   $tag = "$env:LABEL-$n"
   $before = @(Processes)
   try {
-    $viewer = Start-Process -Credential $cred -FilePath "C:\nd-viewer\$name" -ArgumentList '--connect', '127.0.0.1' -WorkingDirectory C:\nd-viewer -PassThru -ErrorAction Stop
+    $viewer = Start-Process -Credential $cred -LoadUserProfile -FilePath "C:\nd-viewer\$name" -ArgumentList '--connect', '127.0.0.1' -WorkingDirectory C:\nd-viewer -PassThru -ErrorAction Stop
     Info "$tag viewer started" $viewer.Id
+    Start-Sleep 15
+    Info "$tag the viewer's first process" "exited $($viewer.HasExited) code $(if ($viewer.HasExited) { $viewer.ExitCode })"
+    Info "$tag the viewer account's app folders" ((Get-ChildItem 'C:\Users\ndviewer\AppData\Local', 'C:\Users\ndviewer\AppData\Roaming' -Directory -ErrorAction SilentlyContinue | ForEach-Object FullName) -join ' | ')
+    Info "$tag the viewer account's processes" ((Get-CimInstance Win32_Process | Where-Object { (Invoke-CimMethod -InputObject $_ -MethodName GetOwner -ErrorAction SilentlyContinue).User -eq 'ndviewer' } | ForEach-Object { "$($_.ProcessId) $($_.Name) $($_.CommandLine)" }) -join ' | ')
   } catch { Info "$tag the viewer didn't start" $_.Exception.Message }
   $deadline = (Get-Date).AddSeconds(90)
   while ((Get-Date) -lt $deadline -and -not (Processes | Where-Object { $_ -match '--cm' })) { Start-Sleep 3 }
