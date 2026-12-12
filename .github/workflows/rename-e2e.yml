@@ -407,6 +407,8 @@ jobs:
           gh run download "$DESKTOP_RUN" -R "$SRC" -n neodesk-windows-installers-x86_64 -D new-desktop
           gh run download "$COMPANION_RUN" -R "$SRC" -n companion-neodesk-windows-installers-x86_64 -D new-companion
           gh run download "$HEADLESS_RUN" -R "$SRC" -n neodesk-headless-windows-x86_64 -D dl
+          gh release download desktop-v1.6.0 -R "$SRC" -D released -p "neodesk-1.6.0-windows-x86_64.msi"
+          gh release download companion-v1.0.0 -R "$SRC" -D released -p "NeoDesk-Companion-1.0.0-x64.msi"
       - name: Installer firewall test
         if: inputs.firewall_headless_run != ''
         shell: pwsh
@@ -414,6 +416,8 @@ jobs:
           NEW_DESKTOP: ${{ github.workspace }}\new-desktop
           NEW_COMPANION: ${{ github.workspace }}\new-companion
           NEW_HEADLESS: ${{ github.workspace }}\new-headless
+          RELEASED_DESKTOP_MSI: ${{ github.workspace }}\released\neodesk-1.6.0-windows-x86_64.msi
+          RELEASED_COMPANION_MSI: ${{ github.workspace }}\released\NeoDesk-Companion-1.0.0-x64.msi
           OUT: ${{ github.workspace }}\out
         run: |
           $zip = Get-ChildItem dl -Filter '*.zip' -File | Select-Object -First 1

@@ -2,26 +2,56 @@
 $ErrorActionPreference = 'Stop'
 New-Item -ItemType Directory -Force $env:OUT | Out-Null
 
-function Invoke-Checked([string]$File, [string[]]$Arguments) {
-    $process = Start-Process -FilePath $File -ArgumentList $Arguments -PassThru
-    if (-not $process.WaitForExit(240000)) {
-        throw "$File did not exit within four minutes"
-    }
-    if ($process.ExitCode -ne 0) {
-        throw "$File returned $($process.ExitCode)"
+$script:failures = 0
+
+function Assert-That([bool]$Passed, [string]$Step, [string]$Detail = '') {
+    if ($Passed) {
+        Write-Output "PASS $Step $Detail"
+    } else {
+        $script:failures++
+        Write-Output "FAIL $Step $Detail"
     }
 }
 
-function Assert-Rules([string]$Product, [int]$Expected, [string]$Step) {
-    $output = & netsh.exe advfirewall firewall show rule name=all
-    if ($LASTEXITCODE -ne 0) { throw 'netsh could not list the firewall rules' }
-    $rule = [regex]::Escape("$Product Service")
-    $matches = @($output | Select-String "^\s*Rule Name:\s*(?:$rule|neodesk Service)\s*$")
-    $output | Set-Content (Join-Path $env:OUT "$Product-$Step.txt")
-    if ($matches.Count -ne $Expected) {
-        throw "$Product $Step expected $Expected firewall rules, found $($matches.Count)"
+function Invoke-Installer([string]$File, [string[]]$Arguments, [int]$Timeout = 240000) {
+    $process = Start-Process -FilePath $File -ArgumentList $Arguments -PassThru
+    # Keep the handle even if a rejected argument exits before WaitForExit.
+    $null = $process.Handle
+    if (-not $process.WaitForExit($Timeout)) {
+        & taskkill.exe /PID $process.Id /T /F | Out-Host
+        return -1
     }
-    Write-Output "PASS $Product $Step ($Expected firewall rules)"
+    return $process.ExitCode
+}
+
+function Invoke-Checked([string]$File, [string[]]$Arguments) {
+    $code = Invoke-Installer $File $Arguments
+    if ($code -ne 0) { throw "$File returned $code" }
+}
+
+function Assert-Rules([string]$Product, [int]$Expected, [string]$Step, [string]$Program = '') {
+    if (-not $Program) { $Program = Join-Path $env:ProgramFiles "$Product\neodesk.exe" }
+    $output = & netsh.exe advfirewall firewall show rule name=all verbose
+    if ($LASTEXITCODE -ne 0) { throw 'netsh could not list the firewall rules' }
+    $name = [regex]::Escape("$Product Service")
+    $file = [regex]::Escape($Program)
+    $rules = @(($output -join "`n") -split '(?m)(?=^[ \t]*Rule Name:)' | Where-Object {
+        $_ -match "(?m)^[ \t]*Rule Name:[ \t]*(?:$name|neodesk Service)[ \t]*$" -and
+        $_ -match "(?m)^[ \t]*Program:[ \t]*$file[ \t]*$"
+    })
+    $output | Set-Content (Join-Path $env:OUT "$Product-$Step.txt")
+    Assert-That ($rules.Count -eq $Expected) "$Product $Step" "expected $Expected firewall rules for $Program, found $($rules.Count)"
+}
+
+function Add-TestRule([string]$Name, [string]$Program) {
+    & netsh.exe advfirewall firewall add rule "name=$Name" dir=in action=allow "program=$Program" | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "could not add fixture rule $Name for $Program" }
+}
+
+function Clear-TestRules([string]$Product, [string]$Program) {
+    foreach ($name in "$Product Service", 'neodesk Service') {
+        & netsh.exe advfirewall firewall delete rule "name=$name" "program=$Program" | Out-Null
+    }
 }
 
 function Assert-Running([string]$Product) {
@@ -53,9 +83,20 @@ function Product-Code([string]$Product) {
     (Get-ItemProperty "HKLM:\SOFTWARE\NeoDesk\$Product" -Name MsiProductCode).MsiProductCode
 }
 
-function Invoke-Msi([string[]]$Arguments, [string]$Step) {
+function Run-Msi([string[]]$Arguments, [string]$Step) {
     $log = Join-Path $env:OUT "$Step.log"
-    Invoke-Checked msiexec.exe ($Arguments + @('/qn', '/norestart', '/l*v', "`"$log`""))
+    Invoke-Installer msiexec.exe ($Arguments + @('/qn', '/norestart', '/l*v', "`"$log`""))
+}
+
+function Invoke-Msi([string[]]$Arguments, [string]$Step) {
+    $code = Run-Msi $Arguments $Step
+    if ($code -ne 0) { throw "$Step returned $code" }
+}
+
+function Released-Product-Code([string]$Product) {
+    (Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall' |
+        Where-Object { $_.PSChildName -match '^\{' -and $_.GetValue('DisplayName') -eq $Product } |
+        Select-Object -First 1).PSChildName
 }
 
 function New-UpgradeMsi([string]$Source, [string]$Target) {
@@ -86,46 +127,137 @@ function New-UpgradeMsi([string]$Source, [string]$Target) {
     }
 }
 
-foreach ($item in @(@('NeoDesk Desktop', $env:NEW_DESKTOP), @('NeoDesk Companion', $env:NEW_COMPANION))) {
-    $product, $artifacts = $item
-    $msi = (Get-ChildItem $artifacts -Filter 'neodesk-*.msi' -Recurse -File | Select-Object -First 1).FullName
-    $exe = (Get-ChildItem $artifacts -Filter 'neodesk-*.exe' -Recurse -File | Select-Object -First 1).FullName
+$products = @(
+    @{ Name = 'NeoDesk Desktop'; Artifacts = $env:NEW_DESKTOP; ReleasedMsi = $env:RELEASED_DESKTOP_MSI },
+    @{ Name = 'NeoDesk Companion'; Artifacts = $env:NEW_COMPANION; ReleasedMsi = $env:RELEASED_COMPANION_MSI }
+)
+
+foreach ($item in $products) {
+    $product = $item.Name
+    $msi = (Get-ChildItem $item.Artifacts -Filter 'neodesk-*.msi' -Recurse -File | Select-Object -First 1).FullName
+    $exe = (Get-ChildItem $item.Artifacts -Filter 'neodesk-*.exe' -Recurse -File | Select-Object -First 1).FullName
     $installed = Join-Path $env:ProgramFiles "$product\neodesk.exe"
+    $other = Join-Path $env:RUNNER_TEMP 'other-app.exe'
 
-    Invoke-Msi @('/i', "`"$msi`"", 'FIREWALLRULES=0') "$product-msi-opt-out"
-    Assert-Running $product
-    Assert-Rules $product 0 'msi-opt-out'
-    $oldCode = Product-Code $product
+    foreach ($expected in 0, 2) {
+        $upgrade = Join-Path $env:RUNNER_TEMP "$product upgrade $expected.msi"
+        New-UpgradeMsi $msi $upgrade
+        $options = @(if ($expected -eq 0) { 'FIREWALLRULES=0' })
+        Invoke-Msi @('/i', "`"$($item.ReleasedMsi)`"") "$product-released-msi-$expected"
+        Assert-Rules $product 2 "released-msi-$expected"
+        $releasedCode = Released-Product-Code $product
+        if (-not $releasedCode) { throw "No product code for the released $product" }
+        Invoke-Msi (@('/i', "`"$upgrade`"") + $options) "$product-released-upgrade-$expected"
+        Assert-Running $product
+        $upgradedCode = Product-Code $product
+        Assert-That ($upgradedCode -ne $releasedCode) "$product released-major-upgrade-$expected"
+        Assert-Rules $product $expected "released-upgrade-$expected"
+        Invoke-Msi @('/x', $upgradedCode) "$product-released-remove-$expected"
+        Assert-Removed $product
+        Assert-Rules $product 0 "released-removed-$expected"
+        Clear-TestRules $product $installed
+    }
 
-    $upgrade = Join-Path $env:RUNNER_TEMP "$product upgrade.msi"
-    New-UpgradeMsi $msi $upgrade
-    Invoke-Msi @('/i', "`"$upgrade`"") "$product-msi-upgrade"
-    Assert-Running $product
-    $newCode = Product-Code $product
-    if ($newCode -eq $oldCode) { throw "$product did not perform a major upgrade" }
-    Assert-Rules $product 0 'msi-upgrade'
-    Invoke-Msi @('/x', $newCode) "$product-msi-remove-opt-out"
+    $invalidMsi = Run-Msi @('/i', "`"$msi`"", 'FIREWALLRULES=2') "$product-msi-invalid"
+    Assert-That ($invalidMsi -eq 1603) "$product MSI rejects an invalid value" "exit $invalidMsi"
+    if ($invalidMsi -eq 0) { Invoke-Msi @('/x', (Product-Code $product)) "$product-msi-remove-invalid" }
     Assert-Removed $product
 
-    Invoke-Msi @('/i', "`"$msi`"") "$product-msi-default"
-    Assert-Running $product
-    Assert-Rules $product 2 'msi-default'
-    Invoke-Msi @('/x', (Product-Code $product)) "$product-msi-remove-default"
-    Assert-Removed $product
-    Assert-Rules $product 0 'msi-removed'
+    foreach ($expected in 0, 2) {
+        $options = @(if ($expected -eq 0) { 'FIREWALLRULES=0' })
+        if ($product -eq 'NeoDesk Companion' -and $expected -eq 0) {
+            $options += 'SERVER=127.0.0.1:21116'
+        }
+        Invoke-Msi (@('/i', "`"$msi`"") + $options) "$product-msi-install-$expected"
+        Assert-Running $product
+        Assert-Rules $product $expected "msi-install-$expected"
+        if ($product -eq 'NeoDesk Companion' -and $expected -eq 0) {
+            $content = Get-Content (Join-Path (Split-Path $installed) 'neodesk-install.txt') -ErrorAction SilentlyContinue
+            Assert-That ($content -contains 'server=127.0.0.1:21116') "$product MSI retains SERVER with firewall rules off"
+        }
+        $oldCode = Product-Code $product
 
-    Invoke-Checked $exe @('--silent-install', 'FIREWALLRULES=0')
+        $upgrade = Join-Path $env:RUNNER_TEMP "$product upgrade $expected.msi"
+        Invoke-Msi @('/i', "`"$upgrade`"") "$product-msi-upgrade-$expected"
+        Assert-Running $product
+        $newCode = Product-Code $product
+        Assert-That ($oldCode -ne $newCode) "$product MSI performs major update $expected"
+        Assert-Rules $product $expected "msi-update-$expected"
+
+        # Repair must reconcile the firewall with the saved choice.
+        Clear-TestRules $product $installed
+        if ($expected -eq 0) { Add-TestRule "$product Service" $installed }
+        Invoke-Msi @('/fa', $newCode) "$product-msi-repair-$expected"
+        Assert-Rules $product $expected "msi-repair-$expected"
+
+        # More than a pair, and a shared-name rule for another executable.
+        foreach ($i in 1..3) { Add-TestRule "$product Service" $installed }
+        Add-TestRule 'neodesk Service' $installed
+        Add-TestRule 'neodesk Service' $other
+        Assert-Rules $product ($expected + 4) "msi-duplicates-$expected"
+        Invoke-Msi @('/x', $newCode) "$product-msi-remove-$expected"
+        Assert-Removed $product
+        Assert-Rules $product 0 "msi-removed-$expected"
+        Assert-Rules $product 1 "msi-other-program-$expected" $other
+        Clear-TestRules $product $installed
+        Clear-TestRules $product $other
+    }
+
+    foreach ($arg in 'FIREWALLRULES=2', 'FIREWALLRULES=', '/FIREWALLRULES=0', 'FIREWALLRULE=0') {
+        $code = Invoke-Installer $exe @('--silent-install', $arg)
+        Assert-That ($code -eq 1) "$product EXE rejects $arg" "exit $code"
+        if (Test-Path $installed) { Remove-ExeInstall $installed $product }
+        Assert-Removed $product
+    }
+    $env:NO_DIALOG = 'Y'
+    $env:WRITE_TO_FILE = Join-Path $env:OUT "$product-interactive-error.txt"
+    try {
+        $code = Invoke-Installer $exe @('--install', 'FIREWALLRULES=0') 20000
+        $message = Get-Content $env:WRITE_TO_FILE -ErrorAction SilentlyContinue
+        Assert-That ($code -eq 1 -and $message -like '*--silent-install*') "$product EXE rejects the option outside silent install" "exit $code"
+        Assert-Removed $product
+    } finally {
+        Remove-Item Env:NO_DIALOG, Env:WRITE_TO_FILE
+    }
+
+    Invoke-Checked $exe @('--elevate', '--silent-install', 'FIREWALLRULES=0')
     Assert-Running $product
     Assert-Rules $product 0 'exe-opt-out'
     Invoke-Checked $exe @('--silent-install')
     Assert-Running $product
-    Assert-Rules $product 0 'exe-reinstall'
+    Assert-Rules $product 0 'exe-reinstall-opt-out'
+
+    # Keep the installed file locked across the old uninstall, copy and
+    # binary comparison. The failed explicit opt-in must keep the saved 0.
+    Stop-Service -Name $product -Force
+    $locked = [IO.File]::Open($installed, 'Open', 'Read', 'None')
+    try {
+        $failedCopy = Invoke-Installer $exe @('--silent-install', 'FIREWALLRULES=1')
+        Assert-That ($failedCopy -eq 1) "$product locked EXE reinstall fails" "exit $failedCopy"
+        $saved = (Get-ItemProperty "HKLM:\SOFTWARE\NeoDesk\$product" -Name FIREWALLRULES -ErrorAction SilentlyContinue).FIREWALLRULES
+        Assert-That ($saved -eq '0') "$product failed EXE reinstall keeps opt-out" "saved $saved"
+        Assert-Rules $product 0 'exe-failed-copy'
+    } finally {
+        $locked.Dispose()
+    }
+    Invoke-Checked $exe @('--silent-install')
+    Assert-Running $product
+    Assert-Rules $product 0 'exe-retry'
+
+    Add-TestRule "$product Service" $installed
+    Add-TestRule "$product Service" $other
+    Assert-Rules $product 1 'exe-opt-out-uninstall-fixture'
     Remove-ExeInstall $installed $product
     Assert-Rules $product 0 'exe-removed-opt-out'
+    Assert-Rules $product 1 'exe-other-program' $other
+    Clear-TestRules $product $other
 
     Invoke-Checked $exe @('--silent-install')
     Assert-Running $product
     Assert-Rules $product 2 'exe-default'
+    Invoke-Checked $exe @('--silent-install')
+    Assert-Running $product
+    Assert-Rules $product 2 'exe-reinstall-default'
     Remove-ExeInstall $installed $product
     Assert-Rules $product 0 'exe-removed'
 }
@@ -133,6 +265,11 @@ foreach ($item in @(@('NeoDesk Desktop', $env:NEW_DESKTOP), @('NeoDesk Companion
 $product = 'NeoDesk Headless'
 $installer = (Get-ChildItem $env:NEW_HEADLESS -Filter install.ps1 -Recurse -File | Select-Object -First 1).FullName
 $command = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$installer`"")
+$invalid = Invoke-Installer powershell.exe ($command + @('-FirewallRules', '2'))
+Assert-That ($invalid -eq 1) "$product rejects an invalid value" "exit $invalid"
+if ($invalid -eq 0) { Invoke-Checked powershell.exe ($command + '-Uninstall') }
+Assert-Removed $product
+
 Invoke-Checked powershell.exe ($command + @('-FirewallRules', '0'))
 Assert-Running $product
 Assert-Rules $product 0 'opt-out'
@@ -149,6 +286,10 @@ Invoke-Checked powershell.exe ($command + @('-FirewallRules', '1'))
 Assert-Rules $product 2 'opt-in'
 Invoke-Checked powershell.exe $command
 Assert-Rules $product 2 'update-opt-in'
+Invoke-Checked powershell.exe ($command + @('-FirewallRules', '0'))
+Assert-Rules $product 0 'explicit-opt-out-over-opt-in'
 Invoke-Checked powershell.exe ($command + '-Uninstall')
 Assert-Removed $product
 Assert-Rules $product 0 'removed'
+
+if ($script:failures) { throw "$script:failures firewall assertions failed" }
