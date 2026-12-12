@@ -107,7 +107,13 @@ Write-Options $env:APPDATA ($quiet + @("direct-server = 'Y'"))
 $password = 'Nd-' + [guid]::NewGuid().ToString('N').Substring(0, 16) + '!a1'
 & net.exe user ndviewer $password /add | Out-Null
 $cred = New-Object System.Management.Automation.PSCredential('ndviewer', (ConvertTo-SecureString $password -AsPlainText -Force))
-Start-Process -Credential $cred -LoadUserProfile -FilePath cmd.exe -ArgumentList '/c', 'exit' -Wait -WindowStyle Hidden
+# Starting a program as another account needs the Secondary Logon service
+Set-Service seclogon -StartupType Manual -ErrorAction SilentlyContinue
+Start-Service seclogon -ErrorAction SilentlyContinue
+Info 'Secondary Logon' (Get-Service seclogon).Status
+try { Start-Process -Credential $cred -LoadUserProfile -FilePath cmd.exe -ArgumentList '/c', 'exit' -Wait -WindowStyle Hidden -WorkingDirectory C:\ }
+catch { Info 'the viewer account's first start' $_.Exception.Message }
+Info 'the viewer account's profile' (Test-Path 'C:\Users\ndviewer\AppData\Roaming')
 Write-Options 'C:\Users\ndviewer\AppData\Roaming' $quiet
 & icacls.exe 'C:\Users\ndviewer\AppData\Roaming\NeoDesk Desktop' /grant 'ndviewer:(OI)(CI)F' /T | Out-Null
 
@@ -134,8 +140,10 @@ if ($sessions -lt 1) { $sessions = 2 }
 for ($n = 1; $n -le $sessions; $n++) {
   $tag = "$env:LABEL-$n"
   $before = @(Processes)
-  $viewer = Start-Process -Credential $cred -FilePath "C:\nd-viewer\$name" -ArgumentList '--connect', '127.0.0.1' -WorkingDirectory C:\nd-viewer -PassThru
-  Info "$tag viewer started" $viewer.Id
+  try {
+    $viewer = Start-Process -Credential $cred -FilePath "C:\nd-viewer\$name" -ArgumentList '--connect', '127.0.0.1' -WorkingDirectory C:\nd-viewer -PassThru -ErrorAction Stop
+    Info "$tag viewer started" $viewer.Id
+  } catch { Info "$tag the viewer didn't start" $_.Exception.Message }
   $deadline = (Get-Date).AddSeconds(90)
   while ((Get-Date) -lt $deadline -and -not (Processes | Where-Object { $_ -match '--cm' })) { Start-Sleep 3 }
   Start-Sleep 10
