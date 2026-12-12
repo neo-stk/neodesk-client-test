@@ -2962,6 +2962,15 @@ def win_portable_sessions(c):
     if ident.exists():
         m = re.search(r"^id\s*=\s*'([^']+)'", ident.read_text(encoding="utf-8", errors="replace"), re.M)
         device_id = m.group(1) if m else ""
+    if not device_id:
+        # The settings file doesn't name it: the console's approval list does
+        def waiting_id():
+            _, answer = c.json("GET", "/api/enrollment/pending")
+            ids = re.findall(r'"(?:device_id|id|peer_id)"\s*:\s*"?(\d{8,10})', json.dumps(answer))
+            return ids[0] if ids else ""
+        device_id = wait_for(waiting_id, 120, 3) or ""
+        if not device_id:
+            device_id = next(iter(re.findall(r"Generated id (\d+)", "\n".join(kx_log_lines(400)))), "")
     info("p: the portable program's ID", device_id)
     if not device_id:
         return
