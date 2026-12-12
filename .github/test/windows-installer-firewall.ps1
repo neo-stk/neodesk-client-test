@@ -99,10 +99,11 @@ function Released-Product-Code([string]$Product) {
         Select-Object -First 1).PSChildName
 }
 
-function Invoke-MsiSql($Database, [string]$Sql) {
+function Invoke-MsiSql($Database, [string]$Sql, $Record = $null) {
     $view = $Database.GetType().InvokeMember('OpenView', 'InvokeMethod', $null, $Database, @($Sql))
     try {
-        $null = $view.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $view, @())
+        $parameters = if ($null -ne $Record) { ,$Record } else { @() }
+        $null = $view.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $view, $parameters)
         $null = $view.GetType().InvokeMember('Close', 'InvokeMethod', $null, $view, @())
     } finally { $null = [Runtime.InteropServices.Marshal]::ReleaseComObject($view) }
 }
@@ -120,14 +121,16 @@ function New-UpgradeMsi([string]$Source, [string]$Target, [switch]$FailAfterRemo
             # Only this fixture copy contains the fault. Type 34 + in-script +
             # no impersonation runs the command during the transaction.
             # Sequence 3750 is between RemoveFiles (3500) and InstallFiles (4000).
-            Invoke-MsiSql $db @'
-INSERT INTO `CustomAction` (`Action`, `Type`, `Source`, `Target`)
-VALUES ('FirewallRollbackFixture', 3106, 'System64Folder', '"[System64Folder]cmd.exe" /d /c exit 42')
-'@
-            Invoke-MsiSql $db @'
-INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`)
-VALUES ('FirewallRollbackFixture', 3750)
-'@
+            $action = $installer.GetType().InvokeMember('CreateRecord', 'InvokeMethod', $null, $installer, @(4))
+            try {
+                $null = $action.GetType().InvokeMember('StringData', 'SetProperty', $null, $action, @(1, 'FirewallRollbackFixture'))
+                $null = $action.GetType().InvokeMember('IntegerData', 'SetProperty', $null, $action, @(2, 3106))
+                $null = $action.GetType().InvokeMember('StringData', 'SetProperty', $null, $action, @(3, 'System64Folder'))
+                $null = $action.GetType().InvokeMember('StringData', 'SetProperty', $null, $action, @(4, '"[System64Folder]cmd.exe" /d /c exit 42'))
+                Invoke-MsiSql $db 'INSERT INTO `CustomAction` (`Action`, `Type`, `Source`, `Target`) VALUES (?, ?, ?, ?)' $action
+            } finally { $null = [Runtime.InteropServices.Marshal]::ReleaseComObject($action) }
+            Invoke-MsiSql $db "INSERT INTO ``InstallExecuteSequence`` (``Action``, ``Sequence``) VALUES ('FirewallRollbackFixture', 3750)"
+
         }
 
         $summary = $db.GetType().InvokeMember('SummaryInformation', 'GetProperty', $null, $db, @(1))
