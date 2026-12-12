@@ -2928,35 +2928,76 @@ def win_program(c, portal):
             kill_tree(line.split("/", 1)[0])
 
 
+PORTABLE_PERSON = "ndperson"
+
+
+def person_ps(script, timeout=120):
+    """Runs a PowerShell script with the credential of the portable's person
+    in $cred (Start-Process -Credential uses Secondary Logon)."""
+    return ps("$pw = ConvertTo-SecureString $env:ND_PERSON_PW -AsPlainText -Force; "
+              f"$cred = New-Object System.Management.Automation.PSCredential(\"$env:COMPUTERNAME\\{PORTABLE_PERSON}\", $pw); "
+              + script, timeout)
+
+
+def person_log_lines(pattern):
+    """Lines of the person's app logs (the window, its connection window and
+    the capture helper's launcher side) that match pattern."""
+    root = Path(rf"C:\Users\{PORTABLE_PERSON}\AppData\Roaming\NeoDesk Desktop")
+    lines = []
+    for file in sorted(root.rglob("*.log")) if root.is_dir() else []:
+        try:
+            lines += [f"{file.parent.name}: {line.strip()[:260]}" for line in
+                      file.read_text(encoding="utf-8", errors="replace").splitlines() if re.search(pattern, line)]
+        except OSError:
+            continue
+    return lines
+
+
 def win_portable_sessions(c):
-    """win-portable: a portable Desktop started by its person from a task of
-    this account with its limited rights, joined to this server by its
-    settings, approved if it waits; then sessions from the Viewer with the
-    one-time password, while which the connection window is pictured and
-    its elements read (neodeskapp/neodesk#1169)."""
+    """win-portable: a portable Desktop started by its person, an
+    administrator whose program runs without elevation (UAC on, a second
+    account through Secondary Logon), joined to this server by its settings
+    and approved; then sessions from the Viewer with the one-time password.
+    In the first, the person clicks Elevate in the connection window: the
+    capture helper runs as SYSTEM and the launcher, which can't open the
+    helper's process, has to take it by its pipe token (neodeskapp/neodesk
+    #1169, #1170). The connection window is pictured and its elements read."""
     folder = Path("portable-new" if MODE == "new" else "portable-old")
     exe = next(iter(sorted(folder.rglob("neodesk-*x86_64.exe"))), None)
     check(f"p: the {MODE} portable program is there", exe is not None, sorted(str(x) for x in folder.rglob("*"))[:10])
     if exe is None:
         return
     info("p: program", exe.name)
-    config = Path(os.environ["APPDATA"]) / "NeoDesk Desktop" / "config"
+    # The person: an administrator of this computer whose programs run
+    # without elevation
+    os.environ["ND_PERSON_PW"] = "Nd-" + uuid.uuid4().hex[:16] + "!a1"
+    made = ps("Set-Service seclogon -StartupType Manual; Start-Service seclogon; "
+              f"New-LocalUser -Name {PORTABLE_PERSON} -Password (ConvertTo-SecureString $env:ND_PERSON_PW -AsPlainText -Force) -PasswordNeverExpires | Out-Null; "
+              f"Add-LocalGroupMember -Group Administrators -Member {PORTABLE_PERSON}; "
+              f"(Get-LocalGroupMember Administrators | Where-Object Name -like '*{PORTABLE_PERSON}').Name", 120)
+    info("p: the person's account, an administrator", made)
+    info("p: the person's profile", person_ps("Start-Process -Credential $cred -LoadUserProfile -FilePath cmd.exe -ArgumentList '/c','exit' -Wait -WindowStyle Hidden -WorkingDirectory C:\\; "
+                                              f"Test-Path 'C:\\Users\\{PORTABLE_PERSON}\\AppData\\Roaming'"))
+    config = Path(rf"C:\Users\{PORTABLE_PERSON}\AppData\Roaming\NeoDesk Desktop\config")
     config.mkdir(parents=True, exist_ok=True)
     options = {"custom-rendezvous-server": "127.0.0.1", "relay-server": "127.0.0.1", "api-server": API,
                "key": server_key(), "enable-check-update": "N"}
     (config / "NeoDesk Desktop2.toml").write_text(
         "[options]\n" + "".join(f"{k} = '{v}'\n" for k, v in options.items()), encoding="utf-8")
-    target = WORK / "portable" / exe.name
+    ps(f"& icacls.exe 'C:\\Users\\{PORTABLE_PERSON}\\AppData\\Roaming\\NeoDesk Desktop' /grant '{PORTABLE_PERSON}:(OI)(CI)F' /T | Out-Null", 60)
+    target = Path(r"C:\nd-portable") / exe.name
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(exe, target)
-    # The person starts it as downloaded: a task of this account, limited rights, this session
-    ps(f"& schtasks.exe /Create /F /TN nd-portable /TR '\"{target}\"' /SC ONCE /ST 23:59 /RL LIMITED /IT /RU $env:USERNAME | Out-Null; "
-       "& schtasks.exe /Run /TN nd-portable | Out-Null", 60)
+    ps(f"& icacls.exe C:\\nd-portable /grant '{PORTABLE_PERSON}:(OI)(CI)RX' /T | Out-Null", 60)
+    # The person starts it as downloaded, in this session, without elevation
+    info("p: the person starts the program", person_ps(
+        f"$p = Start-Process -Credential $cred -LoadUserProfile -FilePath '{target}' -WorkingDirectory C:\\nd-portable -PassThru; $p.Id"))
     title = "NeoDesk Desktop"
     wait_for(lambda: any(t.endswith(":" + title) for t in windows()), 120, 3)
     time.sleep(20)
     info("p: processes after the start", processes())
     shot(f"portable-{MODE}-started")
+    info("p: the launcher's elevation as it logs it", person_log_lines(r"elevate: ")[-3:])
     ident = config / "NeoDesk Desktop.toml"
     device_id = ""
     if ident.exists():
@@ -3001,6 +3042,18 @@ def win_portable_sessions(c):
         info(f"p: {label}: the Viewer's session is up", bool(up))
         cm = [p for p in processes() if "--cm" in p]
         info(f"p: {label}: connection window processes", cm)
+        if n == 1:
+            # The person clicks Elevate: the helper starts as SYSTEM
+            cm_title = next((t.split(":", 1)[1] for t in windows() if "neodesk-web" in t), "")
+            info(f"p: {label}: click Elevate in {cm_title!r}", " ".join(ui("click", cm_title, "Elevate")[1].split()) if cm_title else "no connection window")
+            helper = wait_for(lambda: [p for p in processes() if "--run-as-system" in p], 60, 3)
+            check(f"p: {label}: the capture helper runs as SYSTEM after Elevate", bool(helper), processes())
+            time.sleep(10)
+            info(f"p: {label}: the launcher's lines about the helper", person_log_lines(
+                r"identity unavailable|pipe token|Rejected portable service|Rejected unauthorized connection on portable|Got portable service ipc connection|handshake")[-12:])
+            took = person_log_lines(r"Got portable service ipc connection")
+            fallback = person_log_lines(r"identity unavailable|pipe token")
+            check(f"p: {label}: the launcher took the helper on the fallback path (it can't open the helper's process)", bool(took) and bool(fallback), (fallback + took)[-4:])
         for i, wait in enumerate((5, 25)):
             time.sleep(wait)
             titles = windows()
@@ -3029,6 +3082,10 @@ def win_portable_sessions(c):
         time.sleep(15)
     for line in processes():
         kill_tree(line.split("/", 1)[0])
+    person = Path(rf"C:\Users\{PORTABLE_PERSON}\AppData\Roaming\NeoDesk Desktop")
+    if person.is_dir():
+        shutil.copytree(person, OUT / "person-app", ignore=shutil.ignore_patterns("*.toml"), dirs_exist_ok=True)
+    ps(f"Remove-LocalUser -Name {PORTABLE_PERSON} -ErrorAction SilentlyContinue", 60)
 
 
 # --- Linux ---------------------------------------------------------------
