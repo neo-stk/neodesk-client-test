@@ -135,6 +135,12 @@ Start-Sleep 20
 Info 'processes after the start' ((Processes) -join ' | ')
 Info 'windows after the start' ((AppWindows) -join ' | ')
 Shot "$env:LABEL-0-started"
+# The viewer runs the unpacked app (the packer doesn't unpack for a second
+# account beside a running one)
+$unpacked = Join-Path $env:LOCALAPPDATA 'neodesk'
+Copy-Item $unpacked C:\nd-viewer-app -Recurse -Force
+& icacls.exe C:\nd-viewer-app /grant 'ndviewer:(OI)(CI)RX' /T | Out-Null
+Info "the viewer's app" ((Get-ChildItem C:\nd-viewer-app -Filter '*.exe' | ForEach-Object Name) -join ' ')
 DumpAll "$env:LABEL-0-started"
 
 $sessions = [int]($env:SESSIONS)
@@ -143,7 +149,7 @@ for ($n = 1; $n -le $sessions; $n++) {
   $tag = "$env:LABEL-$n"
   $before = @(Processes)
   try {
-    $viewer = Start-Process -Credential $cred -LoadUserProfile -FilePath "C:\nd-viewer\$name" -ArgumentList '--connect', '127.0.0.1' -WorkingDirectory C:\nd-viewer -PassThru -ErrorAction Stop
+    $viewer = Start-Process -Credential $cred -LoadUserProfile -FilePath 'C:\nd-viewer-app\neodesk.exe' -ArgumentList '--connect', '127.0.0.1' -WorkingDirectory C:\nd-viewer-app -PassThru -ErrorAction Stop
     Info "$tag viewer started" $viewer.Id
     Start-Sleep 15
     Info "$tag the viewer's first process" "exited $($viewer.HasExited) code $(if ($viewer.HasExited) { $viewer.ExitCode })"
