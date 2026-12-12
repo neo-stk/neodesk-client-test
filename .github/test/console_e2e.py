@@ -21,6 +21,11 @@ main (test repo only). One part per job:
     win-rdp        the silent install, then a person signed in over Remote
                    Desktop while the console shows the sign-in screen: the
                    connection window, the bar and the tray in their session
+    win-portable   first sessions to a portable Desktop its person started
+                   without elevation (neodeskapp/neodesk#1169): E2E_MODE
+                   new is desktop_run's build, old the released Desktop of
+                   the fetch step; the Viewer in a browser, pictures and
+                   elements of the connection window during each session
     win-connect    the Companion's program .exe started without installing:
                    setup with an invite, the home under the note that it
                    isn't installed, then Install, which keeps its ID
@@ -2921,6 +2926,99 @@ def win_program(c, portal):
     for line in processes():
         if "neodesk.exe" in line and "Program Files" not in line:
             kill_tree(line.split("/", 1)[0])
+
+
+def win_portable_sessions(c):
+    """win-portable: a portable Desktop started by its person from a task of
+    this account with its limited rights, joined to this server by its
+    settings, approved if it waits; then sessions from the Viewer with the
+    one-time password, while which the connection window is pictured and
+    its elements read (neodeskapp/neodesk#1169)."""
+    folder = Path("portable-new" if MODE == "new" else "portable-old")
+    exe = next(iter(sorted(folder.rglob("neodesk-*x86_64.exe"))), None)
+    check(f"p: the {MODE} portable program is there", exe is not None, sorted(str(x) for x in folder.rglob("*"))[:10])
+    if exe is None:
+        return
+    info("p: program", exe.name)
+    config = Path(os.environ["APPDATA"]) / "NeoDesk Desktop" / "config"
+    config.mkdir(parents=True, exist_ok=True)
+    options = {"custom-rendezvous-server": "127.0.0.1", "relay-server": "127.0.0.1", "api-server": API,
+               "key": server_key(), "enable-check-update": "N"}
+    (config / "NeoDesk Desktop2.toml").write_text(
+        "[options]\n" + "".join(f"{k} = '{v}'\n" for k, v in options.items()), encoding="utf-8")
+    target = WORK / "portable" / exe.name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(exe, target)
+    # The person starts it as downloaded: a task of this account, limited rights, this session
+    ps(f"& schtasks.exe /Create /F /TN nd-portable /TR '\"{target}\"' /SC ONCE /ST 23:59 /RL LIMITED /IT /RU $env:USERNAME | Out-Null; "
+       "& schtasks.exe /Run /TN nd-portable | Out-Null", 60)
+    title = "NeoDesk Desktop"
+    wait_for(lambda: any(t.endswith(":" + title) for t in windows()), 120, 3)
+    time.sleep(20)
+    info("p: processes after the start", processes())
+    shot(f"portable-{MODE}-started")
+    ident = config / "NeoDesk Desktop.toml"
+    device_id = ""
+    if ident.exists():
+        m = re.search(r"^id\s*=\s*'([^']+)'", ident.read_text(encoding="utf-8", errors="replace"), re.M)
+        device_id = m.group(1) if m else ""
+    info("p: the portable program's ID", device_id)
+    if not device_id:
+        return
+    approve_if_waiting(c, "p", device_id)
+    check("p: the portable program is online at the server", online(device_id, 180), short(peer(device_id), ("id", "last_online", "hostname")))
+    for n in (1, 2):
+        label = f"portable-{MODE}-{n}"
+        # The one-time password as the window shows it after Show
+        info(f"p: {label}: click Show", " ".join(ui("click", title, "Show")[1].split()))
+        time.sleep(2)
+        texts = ui_dump(title, f"ui-{label}-home.txt")
+        # The value follows its label (then Show and Copy): 6 to 10 lower case letters and digits
+        at = next((i for i, t in enumerate(texts) if t.startswith("One-time password")), -1)
+        words = [t for t in texts[at + 1:at + 9] if re.fullmatch(r"[a-z0-9]{6,10}", t)] if at >= 0 else []
+        password = words[0] if words else ""
+        info(f"p: {label}: one-time password found", bool(password))
+        if not password:
+            continue
+        hold = WORK / f"{label}-hold"
+        hold.unlink(missing_ok=True)
+        os.environ["VIEWER_HOLD_FILE"] = str(hold)
+        os.environ["VIEWER_HOLD_SECONDS"] = "70"
+        report = {}
+        viewer = threading.Thread(target=lambda: report.update(viewer_session(device_id, password, label)), daemon=True)
+        viewer.start()
+        up = wait_for(lambda: hold.exists(), 240, 2)
+        info(f"p: {label}: the Viewer's session is up", bool(up))
+        cm = [p for p in processes() if "--cm" in p]
+        info(f"p: {label}: connection window processes", cm)
+        for i, wait in enumerate((5, 25)):
+            time.sleep(wait)
+            titles = windows()
+            info(f"p: {label}: windows {i}", titles)
+            shot(f"{label}-cm-{i}")
+            # Every window of each title: the connection window can share
+            # the main window's
+            names = [t.split(":", 1)[1] for t in titles if ":" in t]
+            for name in sorted(set(names)):
+                for w in range(max(names.count(name), 2)):
+                    code, out = run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(HERE / "ui.ps1"),
+                                     "-Action", "dump", "-Title", name, "-Window", str(w)], 90)
+                    if code != 0:
+                        continue
+                    file = f"ui-{label}-{i}-{re.sub(r'[^A-Za-z0-9]', '_', name)}-{w}.txt"
+                    (OUT / file).write_text(out, encoding="utf-8")
+                    texts = [ln.split("\t")[1].strip()[:80] for ln in out.splitlines()[1:] if len(ln.split("\t")) >= 2 and ln.split("\t")[1].strip()]
+                    info(f"p: {label}: window {name!r} #{w} ({file})", f"{len(texts)} texts: {texts[:40]}")
+        viewer.join(180)
+        os.environ.pop("VIEWER_HOLD_FILE", None)
+        info(f"p: {label}: the Viewer's report", {k: report.get(k) for k in ("connected", "frame", "password_asked", "ended_by_device")})
+        check(f"p: {label}: the Viewer's session reached a picture", bool(report.get("frame") or report.get("connected")))
+        for line in processes():
+            if "--cm" in line:
+                kill_tree(line.split("/", 1)[0])
+        time.sleep(15)
+    for line in processes():
+        kill_tree(line.split("/", 1)[0])
 
 
 # --- Linux ---------------------------------------------------------------
@@ -7639,6 +7737,16 @@ def main():
         return summary()
     if PART in UPDATE_PARTS:
         update_main(new_binary)
+        return summary()
+    if PART == "win-portable":
+        server = Server(new_binary, "new")
+        server.start()
+        try:
+            win_portable_sessions(sign_in("new"))
+        finally:
+            keep_app_logs()
+            info("processes at the end", processes())
+            server.stop()
         return summary()
     if PART == "win-rdp":
         server = Server(new_binary, "new")
