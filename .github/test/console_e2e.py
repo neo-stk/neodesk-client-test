@@ -2958,12 +2958,12 @@ def person_log_lines(pattern):
     return lines
 
 
-def portable_admission(lines, mode):
+def portable_admission(lines, mode, helper):
     expected = (r"Portable service ipc peer runs as LocalSystem by its pipe token" if mode == "new" else
                 r"Portable service ipc peer identity unavailable.*continue with ACL\+token-gated flow")
     if any("Rejected" in line for line in lines):
         return False
-    return any(re.search(expected, line) and "Got portable service ipc connection" in following
+    return any(re.search(expected, line) and f"peer_pid=Some({helper})" in line and "Got portable service ipc connection" in following
                for line, following in zip(lines, lines[1:]))
 
 
@@ -2986,16 +2986,16 @@ def portable_prompt(hold):
         read = RapidOCR()
         request = Path(str(hold) + ".picture")
         picture = Path(str(hold) + ".png")
-        for attempt in range(3):
+        for _ in range(3):
             time.sleep(3)
             request.touch()
             if not wait_for(lambda: not request.exists() and picture.exists(), 8, 1):
                 break
             words, _ = read(str(picture))
             text = re.sub("[^a-z]", "", "".join(word[1] for word in words or []).lower())
-            if "useraccountcontrol" in text or "doyouwanttoallowthisapp" in text:
+            if "notepad" in text and ("useraccountcontrol" in text or "doyouwanttoallowthisapp" in text):
                 shutil.copyfile(picture, OUT / "viewer-uac.png")
-                check("p: the Viewer sees the UAC prompt", True, "User Account Control (viewer-uac.png)")
+                check("p: the Viewer sees the UAC prompt", True, "User Account Control: Notepad (viewer-uac.png)")
                 return
         check("p: the Viewer sees the UAC prompt", False, "no prompt text in the Viewer's session")
     finally:
@@ -3011,8 +3011,11 @@ def win_portable_sessions(c):
     and approved; then sessions from the Viewer with the one-time password.
     In the first, the person clicks Elevate in the connection window: the
     capture helper runs as SYSTEM and the launcher, which can't open the
-    helper's process, has to take it by its pipe token (neodeskapp/neodesk
-    #1169, #1170). The connection window is pictured and its elements read."""
+    helper's process, has to take it by its pipe token. The Viewer must see
+    Notepad's UAC prompt. Mode new checks the pipe token; control checks the
+    earlier path in desktop_run, old in old_desktop (neodeskapp/neodesk#1170)."""
+    if not check("p: known portable mode", MODE in ("new", "control", "old"), MODE):
+        return
     folder = Path("portable-old" if MODE == "old" else "portable-new")
     exe = next(iter(sorted(folder.rglob("neodesk-*x86_64.exe"))), None)
     check(f"p: the {MODE} portable program is there", exe is not None, sorted(str(x) for x in folder.rglob("*"))[:10])
@@ -3022,12 +3025,11 @@ def win_portable_sessions(c):
     # The person: an administrator of this computer whose programs run
     # without elevation
     os.environ["ND_PERSON_PW"] = "Nd-" + uuid.uuid4().hex[:16] + "!a1"
-    group = "Users" if MODE == "standard" else "Administrators"
     made = ps("Set-Service seclogon -StartupType Manual; Start-Service seclogon; "
               f"New-LocalUser -Name {PORTABLE_PERSON} -Password (ConvertTo-SecureString $env:ND_PERSON_PW -AsPlainText -Force) -PasswordNeverExpires | Out-Null; "
-              f"Add-LocalGroupMember -Group {group} -Member {PORTABLE_PERSON}; "
-              f"(Get-LocalGroupMember {group} | Where-Object Name -like '*{PORTABLE_PERSON}').Name", 120)
-    check(f"p: the person's account belongs to {group}", made.endswith(PORTABLE_PERSON), made)
+              f"Add-LocalGroupMember -Group Administrators -Member {PORTABLE_PERSON}; "
+              f"(Get-LocalGroupMember Administrators | Where-Object Name -like '*{PORTABLE_PERSON}').Name", 120)
+    check("p: the person's account belongs to Administrators", made.endswith(PORTABLE_PERSON), made)
     policy = ps(r"$policy = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'; "
                 '"EnableLUA=$($policy.EnableLUA) PromptOnSecureDesktop=$($policy.PromptOnSecureDesktop) ConsentPromptBehaviorUser=$($policy.ConsentPromptBehaviorUser)"')
     check("p: UAC is on", "EnableLUA=1" in policy, policy)
@@ -3104,12 +3106,6 @@ def win_portable_sessions(c):
             cm_title = next((title.split(":", 1)[1] for title in titles if "neodesk-web" in title.lower()), "")
             code, result = ui("click", cm_title, "Elevate") if cm_title else (1, titles)
             check(f"p: {label}: click Elevate in {cm_title!r}", code == 0, result)
-            if MODE == "standard":
-                consent = wait_for(lambda: ps("(Get-Process consent -ErrorAction SilentlyContinue).Id"), 20, 1)
-                check("p: standard account needs UAC credentials", bool(consent and consent.isdigit()), consent)
-                info("p: elevation request", person_log_lines(r"elevate: |Failed to elevate"))
-                check("p: no helper while waiting for credentials", not any("--run-as-system" in line for line in processes()))
-                break
             helper = wait_for(lambda: ps("Get-CimInstance Win32_Process -Filter \"Name like 'neodesk%'\" | "
                                         "Where-Object CommandLine -like '*--run-as-system*' | ForEach-Object { "
                                         "if ((Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid).Sid -eq 'S-1-5-18') { $_.ProcessId } }"), 35, 2)
@@ -3119,7 +3115,7 @@ def win_portable_sessions(c):
             pattern = r"Portable service ipc peer|Rejected portable service|Rejected unauthorized connection on portable|Got portable service ipc connection"
             wait_for(lambda: any("Got portable" in line or "Rejected" in line for line in person_log_lines(pattern)), 15, 1)
             lines = person_log_lines(pattern)
-            if check(f"p: {label}: the launcher took the helper on the expected fallback path", portable_admission(lines, MODE), lines[-6:]):
+            if check(f"p: {label}: the launcher took the helper on the expected fallback path", portable_admission(lines, MODE, helper), lines[-6:]):
                 portable_prompt(hold)
         for i, wait in enumerate((5, 25)):
             time.sleep(wait)
@@ -3142,15 +3138,11 @@ def win_portable_sessions(c):
         viewer.join(180)
         os.environ.pop("VIEWER_HOLD_FILE", None)
         info(f"p: {label}: the Viewer's report", {k: report.get(k) for k in ("connected", "frame", "password_asked", "ended_by_device")})
-        check(f"p: {label}: the Viewer's session reached a picture", bool(report.get("frame") or report.get("connected")))
+        check(f"p: {label}: the Viewer's session reached a picture", bool(report.get("frame")))
         for line in processes():
             if "--cm" in line:
                 kill_tree(line.split("/", 1)[0])
         time.sleep(15)
-    for line in processes():
-        kill_tree(line.split("/", 1)[0])
-    os.environ.pop("ND_PERSON_PW", None)
-    ps(f"Remove-LocalUser -Name {PORTABLE_PERSON} -ErrorAction SilentlyContinue", 60)
 
 
 # --- Linux ---------------------------------------------------------------
@@ -7876,6 +7868,10 @@ def main():
         try:
             win_portable_sessions(sign_in("new"))
         finally:
+            os.environ.pop("ND_PERSON_PW", None)
+            for line in processes():
+                kill_tree(line.split("/", 1)[0])
+            ps(f"Remove-LocalUser -Name {PORTABLE_PERSON} -ErrorAction SilentlyContinue", 60)
             keep_app_logs()
             info("processes at the end", processes())
             server.stop()
