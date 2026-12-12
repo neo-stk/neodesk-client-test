@@ -105,8 +105,10 @@ Write-Options $env:APPDATA ($quiet + @("direct-server = 'Y'"))
 
 # The viewer: a second local account with its own settings
 $password = 'Nd-' + [guid]::NewGuid().ToString('N').Substring(0, 16) + '!a1'
-& net.exe user ndviewer $password /add | Out-Null
-$cred = New-Object System.Management.Automation.PSCredential('ndviewer', (ConvertTo-SecureString $password -AsPlainText -Force))
+$secure = ConvertTo-SecureString $password -AsPlainText -Force
+try { New-LocalUser -Name ndviewer -Password $secure -PasswordNeverExpires -ErrorAction Stop | Out-Null; Add-LocalGroupMember -Group Users -Member ndviewer -ErrorAction SilentlyContinue }
+catch { Info 'the viewer account' $_.Exception.Message }
+$cred = New-Object System.Management.Automation.PSCredential("$env:COMPUTERNAME\ndviewer", $secure)
 # Starting a program as another account needs the Secondary Logon service
 Set-Service seclogon -StartupType Manual -ErrorAction SilentlyContinue
 Start-Service seclogon -ErrorAction SilentlyContinue
@@ -194,4 +196,4 @@ Get-ChildItem $logRoots -Directory -Filter 'NeoDesk*' -ErrorAction SilentlyConti
   $dest = Join-Path $env:OUT ("logs-" + ($_.FullName -replace '[^A-Za-z0-9]', '_'))
   Copy-Item (Join-Path $_.FullName 'log') $dest -Recurse -ErrorAction SilentlyContinue
 }
-& net.exe user ndviewer /delete | Out-Null
+Remove-LocalUser -Name ndviewer -ErrorAction SilentlyContinue
