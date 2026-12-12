@@ -99,7 +99,15 @@ function Released-Product-Code([string]$Product) {
         Select-Object -First 1).PSChildName
 }
 
-function New-UpgradeMsi([string]$Source, [string]$Target) {
+function Invoke-MsiSql($Database, [string]$Sql) {
+    $view = $Database.GetType().InvokeMember('OpenView', 'InvokeMethod', $null, $Database, @($Sql))
+    try {
+        $null = $view.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $view, @())
+        $null = $view.GetType().InvokeMember('Close', 'InvokeMethod', $null, $view, @())
+    } finally { $null = [Runtime.InteropServices.Marshal]::ReleaseComObject($view) }
+}
+
+function New-UpgradeMsi([string]$Source, [string]$Target, [switch]$FailAfterRemoveFiles) {
     # Give the fixture a new identity within the same upgrade family. The
     # package supports same-version major upgrades, so it removes the old MSI.
     Copy-Item $Source $Target
@@ -107,12 +115,20 @@ function New-UpgradeMsi([string]$Source, [string]$Target) {
     $db = $installer.GetType().InvokeMember('OpenDatabase', 'InvokeMethod', $null, $installer, @($Target, 1))
     try {
         $product = [Guid]::NewGuid().ToString('B').ToUpperInvariant()
-        $sql = "UPDATE ``Property`` SET ``Value`` = '$product' WHERE ``Property`` = 'ProductCode'"
-        $view = $db.GetType().InvokeMember('OpenView', 'InvokeMethod', $null, $db, @($sql))
-        try {
-            $null = $view.GetType().InvokeMember('Execute', 'InvokeMethod', $null, $view, @())
-            $null = $view.GetType().InvokeMember('Close', 'InvokeMethod', $null, $view, @())
-        } finally { $null = [Runtime.InteropServices.Marshal]::ReleaseComObject($view) }
+        Invoke-MsiSql $db "UPDATE ``Property`` SET ``Value`` = '$product' WHERE ``Property`` = 'ProductCode'"
+        if ($FailAfterRemoveFiles) {
+            # Only this fixture copy contains the fault. Type 34 + in-script +
+            # no impersonation runs the command during the transaction.
+            # Sequence 3750 is between RemoveFiles (3500) and InstallFiles (4000).
+            Invoke-MsiSql $db @'
+INSERT INTO `CustomAction` (`Action`, `Type`, `Source`, `Target`)
+VALUES ('FirewallRollbackFixture', 3106, 'System64Folder', '"[System64Folder]cmd.exe" /d /c exit 42')
+'@
+            Invoke-MsiSql $db @'
+INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`)
+VALUES ('FirewallRollbackFixture', 3750)
+'@
+        }
 
         $summary = $db.GetType().InvokeMember('SummaryInformation', 'GetProperty', $null, $db, @(1))
         try {
@@ -138,6 +154,22 @@ foreach ($item in $products) {
     $exe = (Get-ChildItem $item.Artifacts -Filter 'neodesk-*.exe' -Recurse -File | Select-Object -First 1).FullName
     $installed = Join-Path $env:ProgramFiles "$product\neodesk.exe"
     $other = Join-Path $env:RUNNER_TEMP 'other-app.exe'
+
+    $rollback = Join-Path $env:RUNNER_TEMP "$product rollback.msi"
+    New-UpgradeMsi $msi $rollback -FailAfterRemoveFiles
+    Invoke-Msi @('/i', "`"$($item.ReleasedMsi)`"") "$product-released-msi-before-rollback"
+    $releasedCode = Released-Product-Code $product
+    if (-not $releasedCode) { throw "No product code for the released $product" }
+    Assert-Rules $product 2 'released-before-rollback'
+    $step = "$product-released-rollback"
+    $code = Run-Msi @('/i', "`"$rollback`"", 'FIREWALLRULES=0') $step
+    $log = Get-Content -Raw (Join-Path $env:OUT "$step.log")
+    Assert-That ($code -eq 1603 -and $log -match 'CustomAction FirewallRollbackFixture returned actual error code 42') "$product MSI hits the rollback fixture" "exit $code"
+    Assert-That ((Released-Product-Code $product) -eq $releasedCode) "$product MSI restores the released product"
+    Assert-Rules $product 2 'released-after-rollback'
+    Invoke-Msi @('/x', $releasedCode) "$product-released-remove-after-rollback"
+    Assert-Removed $product
+    Clear-TestRules $product $installed
 
     foreach ($expected in 0, 2) {
         $upgrade = Join-Path $env:RUNNER_TEMP "$product upgrade $expected.msi"
@@ -255,6 +287,17 @@ foreach ($item in $products) {
     Invoke-Checked $exe @('--silent-install')
     Assert-Running $product
     Assert-Rules $product 2 'exe-default'
+    Stop-Service -Name $product -Force
+    $locked = [IO.File]::Open($installed, 'Open', 'Read', 'None')
+    try {
+        $failedCopy = Invoke-Installer $exe @('--silent-install', 'FIREWALLRULES=0')
+        Assert-That ($failedCopy -eq 1) "$product locked EXE opt-out reinstall fails" "exit $failedCopy"
+        $saved = (Get-ItemProperty "HKLM:\SOFTWARE\NeoDesk\$product" -Name FIREWALLRULES -ErrorAction SilentlyContinue).FIREWALLRULES
+        Assert-That ($saved -eq '1') "$product failed EXE reinstall keeps opt-in" "saved $saved"
+        Assert-Rules $product 2 'exe-failed-copy-default'
+    } finally {
+        $locked.Dispose()
+    }
     Invoke-Checked $exe @('--silent-install')
     Assert-Running $product
     Assert-Rules $product 2 'exe-reinstall-default'
