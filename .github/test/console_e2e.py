@@ -2928,35 +2928,133 @@ def win_program(c, portal):
             kill_tree(line.split("/", 1)[0])
 
 
+PORTABLE_PERSON = "ndperson"
+
+
+def person_ps(script, timeout=120):
+    """Runs a PowerShell script with the credential of the portable's person
+    in $cred (Start-Process -Credential uses Secondary Logon)."""
+    command = ("$ErrorActionPreference = 'Stop'; $pw = ConvertTo-SecureString $env:ND_PERSON_PW -AsPlainText -Force; "
+               f"$cred = New-Object System.Management.Automation.PSCredential(\"$env:COMPUTERNAME\\{PORTABLE_PERSON}\", $pw); "
+               + script)
+    output = WORK / f"person-{uuid.uuid4().hex}.txt"
+    with output.open("wb") as log:
+        subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", command],
+                       stdout=log, stderr=subprocess.STDOUT, timeout=timeout, check=True)
+    return output.read_text(encoding="utf-8", errors="replace").strip()
+
+
+def person_log_lines(pattern):
+    """Lines of the person's app logs (the window, its connection window and
+    the capture helper's launcher side) that match pattern."""
+    root = Path(rf"C:\Users\{PORTABLE_PERSON}\AppData\Roaming\NeoDesk Desktop")
+    lines = []
+    for file in sorted(root.rglob("*.log")) if root.is_dir() else []:
+        try:
+            lines += [f"{file.parent.name}: {line.strip()[:260]}" for line in
+                      file.read_text(encoding="utf-8", errors="replace").splitlines() if re.search(pattern, line)]
+        except OSError:
+            continue
+    return lines
+
+
+def portable_admission(lines, mode, helper):
+    expected = (r"Portable service ipc peer runs as LocalSystem by its pipe token" if mode == "new" else
+                r"Portable service ipc peer identity unavailable.*continue with ACL\+token-gated flow")
+    if any("Rejected" in line for line in lines):
+        return False
+    return any(re.search(expected, line) and f"peer_pid=Some({helper})" in line and "Got portable service ipc connection" in following
+               for line, following in zip(lines, lines[1:]))
+
+
+def portable_prompt(hold):
+    """Ask for elevation but don't accept it. Read the Viewer's picture, not the runner's desktop."""
+    from rapidocr_onnxruntime import RapidOCR
+
+    policy = r"HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System"
+    original = ps(f"$policy = Get-ItemProperty '{policy}'; $policy.ConsentPromptBehaviorAdmin; $policy.PromptOnSecureDesktop").splitlines()
+    if not check("p: read the UAC policies", len(original) == 2 and all(value.isdigit() for value in original), original):
+        return
+    consent = ""
+    try:
+        person_ps(f"Set-ItemProperty '{policy}' ConsentPromptBehaviorAdmin 2; Set-ItemProperty '{policy}' PromptOnSecureDesktop 1; "
+                  "Start-Process -Credential $cred -LoadUserProfile -FilePath powershell.exe -WorkingDirectory C:\\nd-portable "
+                  "-WindowStyle Hidden -ArgumentList '-NoProfile -Command Start-Process notepad.exe -Verb RunAs'")
+        consent = wait_for(lambda: ps("(Get-Process consent -ErrorAction SilentlyContinue | Where-Object SessionId -eq (Get-Process -Id $PID).SessionId).Id"), 20, 1)
+        if not check("p: Windows shows a UAC prompt in this session", bool(consent and consent.isdigit()), consent):
+            return
+        read = RapidOCR()
+        request = Path(str(hold) + ".picture")
+        picture = Path(str(hold) + ".png")
+        for _ in range(3):
+            time.sleep(3)
+            request.touch()
+            if not wait_for(lambda: not request.exists() and picture.exists(), 8, 1):
+                break
+            words, _ = read(str(picture))
+            text = re.sub("[^a-z]", "", "".join(word[1] for word in words or []).lower())
+            if "notepad" in text and ("useraccountcontrol" in text or "doyouwanttoallowthisapp" in text):
+                shutil.copyfile(picture, OUT / "viewer-uac.png")
+                check("p: the Viewer sees the UAC prompt", True, "User Account Control: Notepad (viewer-uac.png)")
+                return
+        check("p: the Viewer sees the UAC prompt", False, "no prompt text in the Viewer's session")
+    finally:
+        if consent and consent.isdigit():
+            ps(f"Stop-Process -Id {consent} -Force -ErrorAction SilentlyContinue")
+        ps(f"Set-ItemProperty '{policy}' ConsentPromptBehaviorAdmin {original[0]}; Set-ItemProperty '{policy}' PromptOnSecureDesktop {original[1]}")
+
+
 def win_portable_sessions(c):
-    """win-portable: a portable Desktop started by its person from a task of
-    this account with its limited rights, joined to this server by its
-    settings, approved if it waits; then sessions from the Viewer with the
-    one-time password, while which the connection window is pictured and
-    its elements read (neodeskapp/neodesk#1169)."""
-    folder = Path("portable-new" if MODE == "new" else "portable-old")
+    """win-portable: a portable Desktop started by its person, an
+    administrator whose program runs without elevation (UAC on, a second
+    account through Secondary Logon), joined to this server by its settings
+    and approved; then sessions from the Viewer with the one-time password.
+    In the first, the person clicks Elevate in the connection window: the
+    capture helper runs as SYSTEM and the launcher, which can't open the
+    helper's process, has to take it by its pipe token. The Viewer must see
+    Notepad's UAC prompt. Mode new checks the pipe token; control checks the
+    earlier path in desktop_run, old in old_desktop (neodeskapp/neodesk#1170)."""
+    if not check("p: known portable mode", MODE in ("new", "control", "old"), MODE):
+        return
+    folder = Path("portable-old" if MODE == "old" else "portable-new")
     exe = next(iter(sorted(folder.rglob("neodesk-*x86_64.exe"))), None)
     check(f"p: the {MODE} portable program is there", exe is not None, sorted(str(x) for x in folder.rglob("*"))[:10])
     if exe is None:
         return
     info("p: program", exe.name)
-    config = Path(os.environ["APPDATA"]) / "NeoDesk Desktop" / "config"
+    # The person: an administrator of this computer whose programs run
+    # without elevation
+    os.environ["ND_PERSON_PW"] = "Nd-" + uuid.uuid4().hex[:16] + "!a1"
+    made = ps("Set-Service seclogon -StartupType Manual; Start-Service seclogon; "
+              f"New-LocalUser -Name {PORTABLE_PERSON} -Password (ConvertTo-SecureString $env:ND_PERSON_PW -AsPlainText -Force) -PasswordNeverExpires | Out-Null; "
+              f"Add-LocalGroupMember -Group Administrators -Member {PORTABLE_PERSON}; "
+              f"(Get-LocalGroupMember Administrators | Where-Object Name -like '*{PORTABLE_PERSON}').Name", 120)
+    check("p: the person's account belongs to Administrators", made.endswith(PORTABLE_PERSON), made)
+    policy = ps(r"$policy = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'; "
+                '"EnableLUA=$($policy.EnableLUA) PromptOnSecureDesktop=$($policy.PromptOnSecureDesktop) ConsentPromptBehaviorUser=$($policy.ConsentPromptBehaviorUser)"')
+    check("p: UAC is on", "EnableLUA=1" in policy, policy)
+    info("p: the person's profile", person_ps("Start-Process -Credential $cred -LoadUserProfile -FilePath cmd.exe -ArgumentList '/c','exit' -Wait -WindowStyle Hidden -WorkingDirectory C:\\; "
+                                              f"Test-Path 'C:\\Users\\{PORTABLE_PERSON}\\AppData\\Roaming'"))
+    config = Path(rf"C:\Users\{PORTABLE_PERSON}\AppData\Roaming\NeoDesk Desktop\config")
     config.mkdir(parents=True, exist_ok=True)
     options = {"custom-rendezvous-server": "127.0.0.1", "relay-server": "127.0.0.1", "api-server": API,
                "key": server_key(), "enable-check-update": "N"}
     (config / "NeoDesk Desktop2.toml").write_text(
         "[options]\n" + "".join(f"{k} = '{v}'\n" for k, v in options.items()), encoding="utf-8")
-    target = WORK / "portable" / exe.name
+    ps(f"& icacls.exe 'C:\\Users\\{PORTABLE_PERSON}\\AppData\\Roaming\\NeoDesk Desktop' /grant '{PORTABLE_PERSON}:(OI)(CI)F' /T | Out-Null", 60)
+    target = Path(r"C:\nd-portable") / exe.name
     target.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(exe, target)
-    # The person starts it as downloaded: a task of this account, limited rights, this session
-    ps(f"& schtasks.exe /Create /F /TN nd-portable /TR '\"{target}\"' /SC ONCE /ST 23:59 /RL LIMITED /IT /RU $env:USERNAME | Out-Null; "
-       "& schtasks.exe /Run /TN nd-portable | Out-Null", 60)
+    ps(f"& icacls.exe C:\\nd-portable /grant '{PORTABLE_PERSON}:(OI)(CI)RX' /T | Out-Null", 60)
+    # The person starts it as downloaded, in this session, without elevation
+    info("p: the person starts the program", person_ps(
+        f"$p = Start-Process -Credential $cred -LoadUserProfile -FilePath '{target}' -WorkingDirectory C:\\nd-portable -PassThru; $p.Id"))
     title = "NeoDesk Desktop"
     wait_for(lambda: any(t.endswith(":" + title) for t in windows()), 120, 3)
     time.sleep(20)
     info("p: processes after the start", processes())
     shot(f"portable-{MODE}-started")
+    check("p: no helper before Elevate", not any("--run-as-system" in line for line in processes()))
     ident = config / "NeoDesk Desktop.toml"
     device_id = ""
     if ident.exists():
@@ -2970,9 +3068,8 @@ def win_portable_sessions(c):
             return ids[0] if ids else ""
         device_id = wait_for(waiting_id, 120, 3) or ""
         if not device_id:
-            device_id = next(iter(re.findall(r"Generated id (\d+)", "\n".join(kx_log_lines(400)))), "")
-    info("p: the portable program's ID", device_id)
-    if not device_id:
+            device_id = next(iter(re.findall(r"Generated id (\d+)", "\n".join(person_log_lines("Generated id")))), "")
+    if not check("p: the portable program has an ID", bool(device_id), device_id):
         return
     status, answer = c.json("POST", f"/api/enrollment/approve/{device_id}", {})
     info("p: the console approves the waiting program", f"HTTP {status} {json.dumps(answer)[:200]}")
@@ -2982,25 +3079,44 @@ def win_portable_sessions(c):
         # The one-time password as the window shows it after Show
         info(f"p: {label}: click Show", " ".join(ui("click", title, "Show")[1].split()))
         time.sleep(2)
-        texts = ui_dump(title, f"ui-{label}-home.txt")
+        home = ui("dump", title)[1]
+        texts = [line.split("\t")[1].strip() for line in home.splitlines()[1:] if "\t" in line]
+        hidden = ui("click", title, "Hide")[0] == 0
         # The value follows its label (then Show and Copy): 6 to 10 lower case letters and digits
         at = next((i for i, t in enumerate(texts) if t.startswith("One-time password")), -1)
         words = [t for t in texts[at + 1:at + 9] if re.fullmatch(r"[a-z0-9]{6,10}", t)] if at >= 0 else []
         password = words[0] if words else ""
-        info(f"p: {label}: one-time password found", bool(password))
-        if not password:
-            continue
+        if not check(f"p: {label}: one-time password found and hidden", bool(password) and hidden):
+            break
         hold = WORK / f"{label}-hold"
         hold.unlink(missing_ok=True)
         os.environ["VIEWER_HOLD_FILE"] = str(hold)
-        os.environ["VIEWER_HOLD_SECONDS"] = "70"
+        os.environ["VIEWER_HOLD_SECONDS"] = "120" if n == 1 else "70"
         report = {}
         viewer = threading.Thread(target=lambda: report.update(viewer_session(device_id, password, label)), daemon=True)
         viewer.start()
-        up = wait_for(lambda: hold.exists(), 240, 2)
-        info(f"p: {label}: the Viewer's session is up", bool(up))
+        wait_for(lambda: hold.exists() or not viewer.is_alive(), 240, 2)
+        if not check(f"p: {label}: the Viewer's session is up", hold.exists()):
+            break
         cm = [p for p in processes() if "--cm" in p]
         info(f"p: {label}: connection window processes", cm)
+        if n == 1:
+            # The person clicks Elevate: the helper starts as SYSTEM
+            titles = windows()
+            cm_title = next((title.split(":", 1)[1] for title in titles if "neodesk-web" in title.lower()), "")
+            code, result = ui("click", cm_title, "Elevate") if cm_title else (1, titles)
+            check(f"p: {label}: click Elevate in {cm_title!r}", code == 0, result)
+            helper = wait_for(lambda: ps("Get-CimInstance Win32_Process -Filter \"Name like 'neodesk%'\" | "
+                                        "Where-Object CommandLine -like '*--run-as-system*' | ForEach-Object { "
+                                        "if ((Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid).Sid -eq 'S-1-5-18') { $_.ProcessId } }"), 35, 2)
+            check(f"p: {label}: the capture helper runs as SYSTEM after Elevate", bool(helper and helper.isdigit()), helper)
+            elevation = person_log_lines(r"elevate: ")
+            check("p: portable starts the helper without elevation", any("elevate: false -> Ok(false)" in line for line in elevation), elevation)
+            pattern = r"Portable service ipc peer|Rejected portable service|Rejected unauthorized connection on portable|Got portable service ipc connection"
+            wait_for(lambda: any("Got portable" in line or "Rejected" in line for line in person_log_lines(pattern)), 15, 1)
+            lines = person_log_lines(pattern)
+            if check(f"p: {label}: the launcher took the helper on the expected fallback path", portable_admission(lines, MODE, helper), lines[-6:]):
+                portable_prompt(hold)
         for i, wait in enumerate((5, 25)):
             time.sleep(wait)
             titles = windows()
@@ -3022,13 +3138,11 @@ def win_portable_sessions(c):
         viewer.join(180)
         os.environ.pop("VIEWER_HOLD_FILE", None)
         info(f"p: {label}: the Viewer's report", {k: report.get(k) for k in ("connected", "frame", "password_asked", "ended_by_device")})
-        check(f"p: {label}: the Viewer's session reached a picture", bool(report.get("frame") or report.get("connected")))
+        check(f"p: {label}: the Viewer's session reached a picture", bool(report.get("frame")))
         for line in processes():
             if "--cm" in line:
                 kill_tree(line.split("/", 1)[0])
         time.sleep(15)
-    for line in processes():
-        kill_tree(line.split("/", 1)[0])
 
 
 # --- Linux ---------------------------------------------------------------
@@ -7754,6 +7868,10 @@ def main():
         try:
             win_portable_sessions(sign_in("new"))
         finally:
+            os.environ.pop("ND_PERSON_PW", None)
+            for line in processes():
+                kill_tree(line.split("/", 1)[0])
+            ps(f"Remove-LocalUser -Name {PORTABLE_PERSON} -ErrorAction SilentlyContinue", 60)
             keep_app_logs()
             info("processes at the end", processes())
             server.stop()

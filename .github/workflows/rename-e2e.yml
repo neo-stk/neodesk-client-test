@@ -710,9 +710,9 @@ jobs:
             gh release view "${{ inputs.console_server }}" -R neodeskapp/neodesk --json name,targetCommitish -q '"server under test: " + .name + " " + .targetCommitish'
           fi
           if [ "${{ matrix.part }}" = win-portable ]; then
-            # The portable program of desktop_run (mode new) or the released
+            # The portable program of desktop_run (new or control) or the released
             # Desktop of old_desktop (mode old), started as downloaded
-            if [ "${{ matrix.mode }}" = new ]; then
+            if [ "${{ matrix.mode }}" != old ]; then
               gh run download "${{ inputs.desktop_run }}" -R "$SRC" -n neodesk-windows-installers-x86_64 -D portable-new
             else
               gh release download "${{ inputs.old_desktop }}" -R "$SRC" -D portable-old -p "neodesk-*-windows-x86_64.exe"
@@ -799,6 +799,9 @@ jobs:
         run: |
           set -euo pipefail
           python -m pip install --quiet cryptography playwright
+          if [ "${{ matrix.part }}" = win-portable ]; then
+            python -m pip install --quiet rapidocr-onnxruntime==1.4.4
+          fi
           if [ "$RUNNER_OS" = Linux ]; then
             sudo apt-get update -qq >/dev/null
             sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xvfb xdotool imagemagick >/dev/null

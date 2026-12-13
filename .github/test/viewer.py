@@ -100,6 +100,7 @@ HOLD_SECONDS = int(os.environ.get("VIEWER_HOLD_SECONDS", "120"))
 
 def hold(page):
     Path(HOLD).write_text("up", encoding="utf-8")
+    picture = Path(HOLD + ".picture")
     result["ended_by_device"] = False
     deadline = time.time() + HOLD_SECONDS
     while time.time() < deadline:
@@ -115,6 +116,9 @@ def hold(page):
             result["after_end"] = text[:600]
             shot(page, "11-ended")
             return
+        if picture.exists():
+            page.screenshot(path=HOLD + ".png")
+            picture.unlink()
 
 
 def switch_session(page):
