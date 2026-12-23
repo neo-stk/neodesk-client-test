@@ -29,8 +29,7 @@ function Invoke-Checked([string]$File, [string[]]$Arguments) {
     if ($code -ne 0) { throw "$File returned $code" }
 }
 
-function Assert-Rules([string]$Product, [int]$Expected, [string]$Step, [string]$Program = '') {
-    if (-not $Program) { $Program = Join-Path $env:ProgramFiles "$Product\neodesk.exe" }
+function Get-Rules([string]$Product, [string]$Step, [string]$Program) {
     $output = & netsh.exe advfirewall firewall show rule name=all verbose
     if ($LASTEXITCODE -ne 0) { throw 'netsh could not list the firewall rules' }
     $name = [regex]::Escape("$Product Service")
@@ -40,6 +39,12 @@ function Assert-Rules([string]$Product, [int]$Expected, [string]$Step, [string]$
         $_ -match "(?m)^[ \t]*Program:[ \t]*$file[ \t]*$"
     })
     $output | Set-Content (Join-Path $env:OUT "$Product-$Step.txt")
+    return ,$rules
+}
+
+function Assert-Rules([string]$Product, [int]$Expected, [string]$Step, [string]$Program = '') {
+    if (-not $Program) { $Program = Join-Path $env:ProgramFiles "$Product\neodesk.exe" }
+    $rules = Get-Rules $Product $Step $Program
     Assert-That ($rules.Count -eq $Expected) "$Product $Step" "expected $Expected firewall rules for $Program, found $($rules.Count)"
 }
 
@@ -210,7 +215,9 @@ foreach ($item in $products) {
         $name = if ($policy) { 'moved-no-rollback' } else { 'moved' }
         Invoke-Msi @('/i', "`"$($item.ReleasedMsi)`"") "$product-$name-released"
         Assert-Rules $product 2 "$name-released"
-        Add-TestRule 'neodesk Service' $other
+        # The released MSI deletes two rules by the shared name alone, of any
+        # program, on its way out. What it leaves of these must stay.
+        foreach ($i in 1..4) { Add-TestRule 'neodesk Service' $other }
         Set-RollbackPolicy $policy
         try {
             Invoke-Msi @('/i', "`"$(Join-Path $env:RUNNER_TEMP "$product upgrade 2.msi")`"", "INSTALLFOLDER=`"$(Split-Path (Split-Path $moved))`"") "$product-$name-upgrade"
@@ -221,7 +228,8 @@ foreach ($item in $products) {
         Assert-That (Test-Path $moved) "$product $name is in the new folder" $moved
         Assert-Rules $product 0 "$name-old-folder"
         Assert-Rules $product 2 "$name-new-folder" $moved
-        Assert-Rules $product 1 "$name-other-program" $other
+        $kept = (Get-Rules $product "$name-other-program" $other).Count
+        Assert-That ($kept -ge 2) "$product $name keeps the other program's rules" "$kept of 4 left"
         Invoke-Msi @('/x', (Product-Code $product)) "$product-$name-remove"
         Assert-Removed $product
         Assert-Rules $product 0 "$name-removed" $moved
