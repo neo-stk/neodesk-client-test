@@ -45,7 +45,10 @@ main (test repo only). One part per job:
     win-update     a generic Companion of COMPANION_TAG installed with its
                    MSI through the console's Silent install (E2E_MODE=msi)
                    or with its exe (exe), updated by the server to
-                   COMPANION_NEXT_TAG after the console imported it
+                   COMPANION_NEXT_TAG after the console imported it: its
+                   two firewall rules are there before and after. With
+                   msi-no-firewall and exe-no-firewall it is installed with
+                   FIREWALLRULES=0 and has none before and after
     mac-update-embedded
                    win-update-embedded on macOS: the console's build of the
                    profile for this Mac, from its tar.gz to /Applications,
@@ -2124,8 +2127,9 @@ def win_quick_support(c, support, label):
     time.sleep(3)
 
 
-def win_silent_install(c):
-    """e: the zip of the Silent install tab, run as it is."""
+def win_silent_install(c, properties=""):
+    """e: the zip of the Silent install tab, run as it is, or with
+    `properties` added to its msiexec line by the admin."""
     status, made = c.json("POST", "/api/panel/tokens", {"name": "e2e silent install"})
     token = made.get("token") or (made.get("data") or {}).get("token") or ""
     check("e: the console makes a device token for the install", status in (200, 201) and bool(token), f"HTTP {status} fields {sorted(made)} {sorted((made.get('data') or {}))}")
@@ -2146,6 +2150,10 @@ def win_silent_install(c):
     folder = WORK / "silent"
     folder.mkdir(exist_ok=True)
     archive.extractall(folder)
+    if properties:
+        edited, lines = re.subn(r"(?m)^(msiexec [^\r\n]*)", lambda m: f"{m[1]} {properties}", script)
+        check(f"e: install.cmd takes {properties}", lines == 1)
+        (folder / "install.cmd").write_bytes(edited.encode("utf-8"))
     t0 = time.monotonic()
     exit_code, out = run(["cmd", "/c", "install.cmd"], 600, cwd=folder)
     to_installed = time.monotonic() - t0
@@ -3815,6 +3823,26 @@ def uninstall_entries():
               "Where-Object { $_.DisplayName -like 'NeoDesk*' } | ForEach-Object { \"$($_.PSChildName)=$($_.DisplayName) $($_.DisplayVersion)\" } }").splitlines()
 
 
+def firewall_rules(app):
+    """Every firewall rule for the installed program, whatever its name:
+    name|direction|action|enabled."""
+    out = ps(f"Get-NetFirewallApplicationFilter | Where-Object {{ $_.Program -eq '{Path(app) / 'neodesk.exe'}' }} | Get-NetFirewallRule | "
+             "ForEach-Object { \"$($_.DisplayName)|$($_.Direction)|$($_.Action)|$($_.Enabled)\" }", 180)
+    return sorted(line.strip() for line in out.splitlines() if line.strip())
+
+
+def check_firewall(prefix, app, product, wanted, when):
+    """The install's firewall choice (neodeskapp/neodesk#1173): with it the
+    program has exactly its two rules, without it none, and the choice is
+    kept for the next update."""
+    rules = firewall_rules(app)
+    names = {rule.split("|", 1)[0] for rule in rules}
+    ok = len(rules) == 2 and names == {f"{product} Service"} if wanted else rules == []
+    check(f"{prefix}: {'exactly two firewall rules' if wanted else 'no firewall rule'} for the installed program {when}", ok, rules)
+    saved = ps(f"(Get-ItemProperty 'HKLM:\\SOFTWARE\\NeoDesk\\{product}' -ErrorAction SilentlyContinue).FIREWALLRULES").strip()
+    check(f"{prefix}: the firewall choice is saved {when}", saved == ("1" if wanted else "0"), repr(saved))
+
+
 def app_log_lines(pattern=r"update|manifest", limit=40):
     """The Companion's own log lines about its update, from every folder the
     apps log to."""
@@ -3896,6 +3924,10 @@ def win_update_generic(c):
     console's Silent install) or its exe, updated to COMPANION_NEXT_TAG
     from the server after the import."""
     prefix = f"u {MODE}"
+    installer, _, choice = MODE.partition("-")
+    if not check(f"{prefix}: known update mode", installer in ("msi", "exe") and choice in ("", "no-firewall"), MODE):
+        return
+    firewall = choice == ""
     t_start = time.monotonic()
     if not import_release(c, COMPANION_TAG, prefix):
         return
@@ -3903,15 +3935,15 @@ def win_update_generic(c):
     old_manifest = companion_manifest()
     old_zip = manifest_asset(old_manifest, "windows", "x64", "zip")
     old_programs = zip_programs((release_dir(COMPANION_TAG) / old_zip["name"]).read_bytes()) if old_zip else {}
-    if MODE == "msi":
-        device_id = win_silent_install(c)
+    if installer == "msi":
+        device_id = win_silent_install(c, "" if firewall else "FIREWALLRULES=0")
         for line in processes():
             if "neodesk.exe" in line and "--" not in line.split(" ", 1)[-1]:
                 kill_tree(line.split("/", 1)[0])
     else:
         name = manifest_asset(old_manifest, "windows", "x64", "exe").get("name", "")
         exe = release_dir(COMPANION_TAG) / name
-        exit_code, out = run([str(exe), "--silent-install"], 420)
+        exit_code, out = run([str(exe), "--silent-install"] + ([] if firewall else ["FIREWALLRULES=0"]), 420)
         info(f"{prefix}: {name} --silent-install", f"exit {exit_code} {out[-300:]}")
         check(f"{prefix}: the exe installs NeoDesk Companion with its service",
               bool(wait_for(lambda: service("NeoDesk Companion") == "Running", 120, 3)) and (app / "neodesk.exe").exists(), f"service {service('NeoDesk Companion')}")
@@ -3926,6 +3958,7 @@ def win_update_generic(c):
         return
     check(f"{prefix}: the installed program files are the {tag_version(COMPANION_TAG)} build's", old_programs and not differing(app, old_programs),
           f"{len(old_programs)} programs, not the build's: {differing(app, old_programs)[:6]}")
+    check_firewall(prefix, app, "NeoDesk Companion", firewall, "before the update")
     settings = server_settings(app)
     info(f"{prefix}: server settings before the update", settings)
     old_version, new_version = tag_version(COMPANION_TAG), tag_version(COMPANION_NEXT_TAG)
@@ -3950,7 +3983,8 @@ def win_update_generic(c):
         check(f"{prefix}: the Companion's API server ({base}) serves the release's signed {name}", status == 200 and body == want, f"HTTP {status} {len(body)} bytes")
     status, _, _ = fetch(f"{API}/api/companion-update/generic/{COMPANION_NEXT_TAG}/manifest.json")
     info(f"{prefix}: the API port {API} to this machine for the update's manifest.json", f"HTTP {status}")
-    restart_and_update(c, prefix, "generic", app, device_id, settings, old_version, new_version, new_programs, old_programs)
+    if restart_and_update(c, prefix, "generic", app, device_id, settings, old_version, new_version, new_programs, old_programs):
+        check_firewall(prefix, app, "NeoDesk Companion", firewall, "after the update")
     entries = uninstall_entries()
     info(f"{prefix}: uninstall entries after", entries)
     check(f"{prefix}: one uninstall entry, NeoDesk Companion", len(entries) == 1 and "=NeoDesk Companion" in entries[0], entries)
