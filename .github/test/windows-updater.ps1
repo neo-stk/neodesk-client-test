@@ -5,7 +5,10 @@
 # after the service starts: a stable release on either channel (the MSI
 # takes it on Stable, the exe on Beta), a release candidate on Beta only.
 # With Install updates automatically turned off it must leave the app alone.
-# Runs for the MSI and for the exe install.
+# Runs for the MSI and for the exe install, each with its two firewall rules
+# and installed with FIREWALLRULES=0: the update keeps two rules or none
+# (neodeskapp/neodesk#1173). The MSI without rules waits for a release that
+# knows the choice (after 1.6.1).
 # Env: NEW_DESKTOP (the dev build's MSI and exe), TARGET (the newest
 # release, which Beta takes), STABLE (the newest without a suffix), OUT.
 $ErrorActionPreference = 'Continue'
@@ -29,6 +32,16 @@ function Uninstall-Entries {
     Get-ChildItem $root -ErrorAction SilentlyContinue | ForEach-Object { Get-ItemProperty $_.PSPath } |
       Where-Object { $_.DisplayName -like 'NeoDesk*' } | ForEach-Object { "$($_.PSChildName)=$($_.DisplayName) $($_.DisplayVersion)" }
   }
+}
+# Every firewall rule for the installed program, whatever its name.
+function Firewall-Rules {
+  @(Get-NetFirewallApplicationFilter -ErrorAction SilentlyContinue | Where-Object { $_.Program -eq $app } | Get-NetFirewallRule |
+    ForEach-Object { "$($_.DisplayName)|$($_.Direction)|$($_.Action)|$($_.Enabled)" })
+}
+function Check-Firewall($kind, $when) {
+  $rules = @(Firewall-Rules)
+  $wanted = if ($script:firewall) { 2 } else { 0 }
+  Check "$kind exactly $wanted firewall rules for the installed program $when" { $rules.Count -eq $wanted } ($rules -join ', ')
 }
 function Processes {
   Get-CimInstance Win32_Process -Filter "Name='neodesk.exe'" -ErrorAction SilentlyContinue |
@@ -123,6 +136,7 @@ function Update-To($kind, $channel, $want, $id) {
   $entries = @(Uninstall-Entries)
   Info "$kind uninstall entries" ($entries -join '; ')
   Check "$kind one NeoDesk entry in Apps, of $want" { $entries.Count -eq 1 -and ($entries[0] -match [regex]::Escape($want.Split('-')[0])) }
+  Check-Firewall $kind "after the update to $want"
   Info "$kind processes" ((Processes) -join ' | ')
   Info "$kind update files in the temp folders after the update" ((Temp-Files) -join ', ')
 }
@@ -137,6 +151,12 @@ function Run-Stages($kind, $channel) {
   Set-Opt 'updater-test-marker' 'kept'
   $id = Get-Id
   Info "$kind ID" $id
+  Check-Firewall $kind 'before the update'
+  if (-not $script:firewall) {
+    # The rest ran with the install that has the rules
+    Update-To $kind $channel $env:TARGET $id
+    return
+  }
 
   # What an update leaves in SYSTEM's temp folder (the installer, the
   # verified copy msiexec ran, a partial download of an updater ended
@@ -190,27 +210,51 @@ $msi = Get-ChildItem $env:NEW_DESKTOP -Filter 'neodesk-*-x86_64.msi' | Select-Ob
 $exe = Get-ChildItem $env:NEW_DESKTOP -Filter 'neodesk-*-x86_64.exe' | Select-Object -First 1
 Info 'dev MSI / exe' "$($msi.Name) / $($exe.Name)"
 
-# --- MSI ---
-$p = Start-Process msiexec.exe -ArgumentList @('/i', "`"$($msi.FullName)`"", '/qn', '/norestart', '/l*v', "`"$(Join-Path $env:OUT 'msi-install.log')`"") -Wait -PassThru
-Info 'MSI install exit' $p.ExitCode
-$null = Wait-Service-Runs
-Run-Stages 'msi:' 'Stable'
-$code = (Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue |
-  Where-Object { $_.PSChildName -like '{*}' } | ForEach-Object { Get-ItemProperty $_.PSPath } | Where-Object { $_.DisplayName -eq 'NeoDesk Desktop' } | Select-Object -First 1).PSChildName
-if ($code) { Start-Process msiexec.exe -ArgumentList @('/x', $code, '/qn', '/norestart') -Wait }
-Start-Sleep 5
-Info 'after the MSI uninstall' "$((Uninstall-Entries) -join '; ') / $(Test-Path $app)"
-# The exe stage starts as a new computer: no settings of the MSI stage
-# (removal keeps them) and nothing in the temp folders.
-Remove-Item -Recurse -Force "$env:ProgramData\NeoDesk Desktop" -ErrorAction SilentlyContinue
-Get-ChildItem "$env:WINDIR\SystemTemp", "$env:WINDIR\Temp" -Force -ErrorAction SilentlyContinue |
-  Where-Object { $_.Name -like 'neodesk-*' -or $_.Name -like '.neodesk-*' } | Remove-Item -Force -ErrorAction SilentlyContinue
+function Msi-Code {
+  (Get-ChildItem 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall' -ErrorAction SilentlyContinue |
+    Where-Object { $_.PSChildName -like '{*}' } | ForEach-Object { Get-ItemProperty $_.PSPath } | Where-Object { $_.DisplayName -eq 'NeoDesk Desktop' } | Select-Object -First 1).PSChildName
+}
+# Removes the app and what a removal keeps (the settings) or an update
+# leaves in the temp folders: the next install starts as on a new computer.
+function Remove-App($kind) {
+  $code = Msi-Code
+  if ($code) { Start-Process msiexec.exe -ArgumentList @('/x', $code, '/qn', '/norestart') -Wait }
+  elseif (Test-Path $app) { $null = (Start-Process $app -ArgumentList '--uninstall' -PassThru).WaitForExit(240000) }
+  $until = (Get-Date).AddSeconds(60)
+  while (((Test-Path $app) -or (Get-Service $service -ErrorAction SilentlyContinue)) -and (Get-Date) -lt $until) { Start-Sleep 1 }
+  Check "$kind NeoDesk Desktop is removed for the next install" { -not (Test-Path $app) -and -not (Get-Service $service -ErrorAction SilentlyContinue) } ((Uninstall-Entries) -join '; ')
+  Remove-Item -Recurse -Force "$env:ProgramData\NeoDesk Desktop" -ErrorAction SilentlyContinue
+  Get-ChildItem "$env:WINDIR\SystemTemp", "$env:WINDIR\Temp" -Force -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -like 'neodesk-*' -or $_.Name -like '.neodesk-*' } | Remove-Item -Force -ErrorAction SilentlyContinue
+}
 
-# --- exe ---
-$p = Start-Process $exe.FullName -ArgumentList '--silent-install' -PassThru
-if (-not $p.WaitForExit(240000)) { Info 'exe install still running' '' }
-$null = Wait-Service-Runs
-Run-Stages 'exe:' 'Beta'
+$installs = @(
+  @{ Kind = 'msi:'; Channel = 'Stable'; Firewall = $true },
+  @{ Kind = 'exe:'; Channel = 'Beta'; Firewall = $true },
+  @{ Kind = 'exe without firewall rules:'; Channel = 'Beta'; Firewall = $false }
+)
+if (Newer $env:TARGET '1.6.1') {
+  $installs += @{ Kind = 'msi without firewall rules:'; Channel = 'Beta'; Firewall = $false }
+} else {
+  Info 'msi without firewall rules' "skipped: the MSI of $($env:TARGET) adds its rules whatever the install chose"
+}
+$first = $true
+foreach ($install in $installs) {
+  if (-not $first) { Remove-App $install.Kind }
+  $first = $false
+  $script:firewall = $install.Firewall
+  $choice = @(if (-not $install.Firewall) { 'FIREWALLRULES=0' })
+  if ($install.Kind -like 'msi*') {
+    $log = 'msi-install' + $(if ($choice) { '-no-firewall' }) + '.log'
+    $p = Start-Process msiexec.exe -ArgumentList (@('/i', "`"$($msi.FullName)`"", '/qn', '/norestart', '/l*v', "`"$(Join-Path $env:OUT $log)`"") + $choice) -Wait -PassThru
+    Info "$($install.Kind) install exit" $p.ExitCode
+  } else {
+    $p = Start-Process $exe.FullName -ArgumentList (@('--silent-install') + $choice) -PassThru
+    if (-not $p.WaitForExit(240000)) { Info "$($install.Kind) install still running" '' }
+  }
+  $null = Wait-Service-Runs
+  Run-Stages $install.Kind $install.Channel
+}
 
 Write-Host "== results"; Get-Content $results
 if (Select-String -Path $results -Pattern '^FAIL' -Quiet) { exit 1 }
