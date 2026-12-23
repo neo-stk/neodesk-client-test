@@ -803,7 +803,11 @@ jobs:
               next="$(python .github/test/stand_in_release.py bundle-next/neodesk-companion-generic-* "releases-next/$SRC" "$SRC")"
               echo "COMPANION_NEXT_TAG=$next" >> "$GITHUB_ENV"
             fi
-            gh api "repos/$SRC/releases/tags/desktop-v1.6.0-rc.1" > "$root/desktop-v1.6.0-rc.1.json"
+            # GitHub names the files by the organization's name today; the
+            # stand-in serves them as source_repo, which a server from before
+            # the rename asks for
+            gh api "repos/$SRC/releases/tags/desktop-v1.6.0-rc.1" |
+              sed -E "s#https://github.com/[^/\"]+/[^/\"]+/releases/#https://github.com/$SRC/releases/#g" > "$root/desktop-v1.6.0-rc.1.json"
             gh release download desktop-v1.6.0-rc.1 -R "$SRC" -D "$root/desktop-v1.6.0-rc.1" -p SHA256SUMS -p SHA256SUMS.sig -p "neodesk-*-windows-x86_64.exe" -p "neodesk-*-linux-x86_64.deb"
             find releases -type f | sort
             exit 0
