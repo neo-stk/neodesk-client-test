@@ -527,8 +527,8 @@ jobs:
             exit 0
           fi
           find new-desktop -type f | sort
-          # The newest desktop release, which Beta takes
-          target="$(gh api "repos/$SRC/releases?per_page=100" --jq '.[] | select(.draft | not) | .tag_name' \
+          # The newest desktop release, which Beta takes, and the newest stable one
+          read -r target stable < <(gh api "repos/$SRC/releases?per_page=100" --jq '.[] | select(.draft | not) | .tag_name' \
             | python3 -c '
           import re, sys
           def key(v):
@@ -536,9 +536,9 @@ jobs:
               parts = [(0, int(p), "") if p.isdigit() else (1, 0, p) for p in pre.split(".")] if pre else []
               return (tuple(int(n) for n in core.split(".")), not pre, parts)
           vs = [t[len("desktop-v"):] for t in sys.stdin.read().split() if re.fullmatch(r"desktop-v\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?", t)]
-          print(max(vs, key=key))')"
-          echo "TARGET=$target" >> "$GITHUB_ENV"
-          echo "Beta should reach $target"
+          print(max(vs, key=key), max((v for v in vs if "-" not in v), key=key))')
+          printf 'TARGET=%s\nSTABLE=%s\n' "$target" "$stable" >> "$GITHUB_ENV"
+          echo "Beta should reach $target, Stable $stable"
       - name: Updater test (Windows)
         if: runner.os == 'Windows' && env.SKIP != '1'
         shell: pwsh
