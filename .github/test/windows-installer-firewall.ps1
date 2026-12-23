@@ -146,6 +146,16 @@ function New-UpgradeMsi([string]$Source, [string]$Target, [switch]$FailAfterRemo
     }
 }
 
+function Set-RollbackPolicy([bool]$Disabled) {
+    $key = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Installer'
+    if ($Disabled) {
+        New-Item -Path $key -Force | Out-Null
+        Set-ItemProperty -Path $key -Name DisableRollback -Value 1 -Type DWord
+    } else {
+        Remove-ItemProperty -Path $key -Name DisableRollback -ErrorAction SilentlyContinue
+    }
+}
+
 $products = @(
     @{ Name = 'NeoDesk Desktop'; Artifacts = $env:NEW_DESKTOP; ReleasedMsi = $env:RELEASED_DESKTOP_MSI },
     @{ Name = 'NeoDesk Companion'; Artifacts = $env:NEW_COMPANION; ReleasedMsi = $env:RELEASED_COMPANION_MSI }
@@ -190,6 +200,35 @@ foreach ($item in $products) {
         Invoke-Msi @('/x', $upgradedCode) "$product-released-remove-$expected"
         Assert-Removed $product
         Assert-Rules $product 0 "released-removed-$expected"
+        Clear-TestRules $product $installed
+    }
+
+    # Windows Installer skips commit actions with rollback disabled, by the
+    # policy or by the property (neodesk#1175).
+    foreach ($case in @(
+        @{ Name = 'policy-0'; Expected = 0; Options = @('FIREWALLRULES=0') },
+        @{ Name = 'policy-2'; Expected = 2; Options = @() },
+        @{ Name = 'property-0'; Expected = 0; Options = @('FIREWALLRULES=0', 'DISABLEROLLBACK=1') }
+    )) {
+        $expected = $case.Expected
+        $name = "no-rollback-$($case.Name)"
+        # Built by the released upgrades above.
+        $upgrade = Join-Path $env:RUNNER_TEMP "$product upgrade $expected.msi"
+        Invoke-Msi @('/i', "`"$($item.ReleasedMsi)`"") "$product-$name-released"
+        Assert-Rules $product 2 "$name-released"
+        Set-RollbackPolicy ($case.Name -like 'policy-*')
+        try {
+            Invoke-Msi (@('/i', "`"$upgrade`"") + $case.Options) "$product-$name-upgrade"
+        } finally {
+            Set-RollbackPolicy $false
+        }
+        Assert-Running $product
+        $log = Get-Content -Raw (Join-Path $env:OUT "$product-$name-upgrade.log")
+        Assert-That ($log -match 'RollbackDisabled') "$product $name ran with rollback disabled"
+        Assert-Rules $product $expected "$name-upgrade"
+        Invoke-Msi @('/x', (Product-Code $product)) "$product-$name-remove"
+        Assert-Removed $product
+        Assert-Rules $product 0 "$name-removed"
         Clear-TestRules $product $installed
     }
 
