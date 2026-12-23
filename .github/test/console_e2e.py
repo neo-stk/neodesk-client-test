@@ -53,7 +53,14 @@ main (test repo only). One part per job:
     mac-update     a generic Companion of COMPANION_TAG copied from its dmg to
                    /Applications, its background service installed with
                    --install-service as root, updated by the root service
-                   to COMPANION_NEXT_TAG after the console imported it
+                   to COMPANION_NEXT_TAG after the console imported it.
+                   E2E_MODE=faults first hands it an image that isn't the
+                   signed one and then ends the updated app until the update
+                   gives up: both times the old app has to run on, with no
+                   image mounted and nothing left. companion_run and
+                   companion_run_next can be runs of any client branch:
+                   neodesk-companion-release.yml --ref <branch>
+                   -f publish_release=false -f version=<x.y.z>
     win-update-embedded
                    an embedded Companion the console built at
                    COMPANION_TAG through GitHub Actions in E2E_CLIENT_REPO,
@@ -4063,6 +4070,83 @@ def mac_wait_id(seconds=120):
     return wait_for(lambda: re.fullmatch(r"\d{6,}", mac_app("--get-id")) and mac_app("--get-id"), seconds, 3) or ""
 
 
+MAC_FAILED_UPDATE = "/var/root/.rustdeskupdate_failed"
+
+
+def mac_update_images():
+    """The disk images still attached that an update mounted: its private
+    copies are below /tmp/.rustdesk* or /tmp/.neodesk*."""
+    _, out = run(["hdiutil", "info"], 60)
+    return [line.strip() for line in out.splitlines() if re.search(r"/tmp/\.(rustdesk|neodesk)", line)]
+
+
+def mac_update_folders():
+    """What updates left of their private folders."""
+    _, out = run(["sudo", "sh", "-c", "ls -d /tmp/.rustdesk* /tmp/.neodesk* 2>/dev/null"], 30)
+    return out.split()
+
+
+def mac_restart_daemon(prefix):
+    code, out = run(["sudo", "launchctl", "kickstart", "-k", mac_daemon_label()], 60)
+    info(f"{prefix}: the root service restarted", f"exit {code} {out.strip()[-200:]}")
+
+
+def mac_old_app_runs_on(prefix, label, old_programs, device_id):
+    """After an update that didn't happen: the old app is whole, its
+    service and agent run with the same ID, and nothing of the try is left
+    mounted or beside the app."""
+    left = differing(MAC_APP, old_programs)
+    check(f"{prefix}: {label}: the installed programs are the old build's", not left, left[:6])
+    state = wait_for(lambda: (s := mac_daemon_state())[0] == "running" and s, 90, 3)
+    check(f"{prefix}: {label}: the background service runs", bool(state), mac_daemon_state())
+    now = mac_wait_id(90)
+    check(f"{prefix}: {label}: the Companion's agent answers with the same ID", now == device_id, f"before {device_id} after {now}")
+    beside = [p.name for p in MAC_APP.parent.glob("NeoDesk Companion.app.*")]
+    check(f"{prefix}: {label}: no backup or failed app is left beside it", not beside, beside)
+    mounted = mac_update_images()
+    check(f"{prefix}: {label}: no update image stays mounted", not mounted, mounted)
+
+
+def mac_update_faults(prefix, new_dmg, old_programs, device_id):
+    """An image that isn't the signed one is refused, and an update whose
+    app doesn't come up is taken back (neodeskapp/neodesk#1145)."""
+    served = [p for p in SRV.rglob(new_dmg["name"]) if p.is_file()]
+    if not check(f"{prefix}: the server keeps the imported dmg", len(served) == 1, served):
+        return
+    data = served[0].read_bytes()
+    middle = len(data) // 2
+    # The same size, one byte changed: only the hash tells
+    served[0].write_bytes(data[:middle] + bytes([data[middle] ^ 0xFF]) + data[middle + 1:])
+    try:
+        mac_restart_daemon(prefix)
+        refusal = lambda: [line for line in mac_root_log_lines(r"SHA256 mismatch") if new_dmg["name"] in line]  # noqa: E731
+        said = wait_for(refusal, 240, 5)
+        check(f"{prefix}: an image that isn't the signed one is refused: SHA256 mismatch", bool(said), (said or mac_root_log_lines())[-3:])
+        folders = mac_update_folders()
+        check(f"{prefix}: a refused image: its download folder is gone", not folders, folders)
+        mac_old_app_runs_on(prefix, "a refused image", old_programs, device_id)
+    finally:
+        served[0].write_bytes(data)
+
+    stop, seen = WORK / "hold-back-stop", WORK / "hold-back-seen"
+    holder = subprocess.Popen(["sudo", "bash", str(HERE / "macos-hold-back-update.sh"), str(MAC_APP), str(stop), str(seen)])
+    try:
+        mac_restart_daemon(prefix)
+        marker = lambda: run(["sudo", "test", "-e", MAC_FAILED_UPDATE], 30)[0] == 0  # noqa: E731
+        failed = wait_for(marker, 420, 5)
+        ended = seen.read_text().splitlines() if seen.exists() else []
+        check(f"{prefix}: an app that doesn't come up after the swap makes the update fail", bool(failed) and bool(ended), f"marker {failed}, new agents ended {len(ended)}")
+        verdict = lambda: run(["sudo", "sh", "-c", "cat /tmp/.rustdeskupdate-root-*/rustdesk_root_update.log"], 30)[1]  # noqa: E731
+        healthy = wait_for(lambda: "Rollback daemon and agents verified healthy" in verdict(), 180, 5)
+        check(f"{prefix}: the rollback found the old service and agent healthy", bool(healthy), verdict().splitlines()[-6:])
+        mac_old_app_runs_on(prefix, "a rollback", old_programs, device_id)
+    finally:
+        stop.write_text("")
+        holder.wait(30)
+    # A failed update waits 30 minutes: as if they had passed
+    run(["sudo", "rm", "-f", MAC_FAILED_UPDATE], 30)
+
+
 def mac_update_generic(c):
     """A generic Companion of COMPANION_TAG copied from its dmg to
     /Applications, its background service installed with --install-service
@@ -4121,9 +4205,10 @@ def mac_update_generic(c):
         status, _, body = fetch(f"{base}/api/companion-update/generic/latest/{name}")
         want = (release_dir(COMPANION_NEXT_TAG) / name).read_bytes()
         check(f"{prefix}: {base} serves the newest release's signed {name} under latest", status == 200 and body == want, f"HTTP {status} {len(body)} bytes")
+    if MODE == "faults" and new_dmg:
+        mac_update_faults(prefix, new_dmg, old_programs, device_id)
     t0 = time.monotonic()
-    code, out = run(["sudo", "launchctl", "kickstart", "-k", mac_daemon_label()], 60)
-    info(f"{prefix}: the root service restarted", f"exit {code} {out.strip()[-200:]}")
+    mac_restart_daemon(prefix)
 
     def updated():
         counts = version_counts(auto_import(c), "generic")
@@ -4144,6 +4229,8 @@ def mac_update_generic(c):
     now = {option: mac_app("--option", option) for option in SERVER_OPTIONS}
     check(f"{prefix}: the Companion keeps its server settings", now == settings and now.get("key") == server_key(), f"before {settings} after {now}")
     check(f"{prefix}: the server sees the updated Companion online", online(device_id), short(peer(device_id), ("id", "last_online", "hostname")))
+    beside, mounted = [p.name for p in MAC_APP.parent.glob("NeoDesk Companion.app.*")], mac_update_images()
+    check(f"{prefix}: the update leaves no backup beside the app and no image mounted", not beside and not mounted, f"{beside} {mounted}")
     if new_dmg:
         mac_notarised(f"{prefix}: the Companion the root service installed", MAC_APP, release_dir(COMPANION_NEXT_TAG) / new_dmg["name"])
     info(f"{prefix}: processes after the update", mac_processes())

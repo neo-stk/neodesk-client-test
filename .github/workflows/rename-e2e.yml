@@ -494,13 +494,16 @@ jobs:
 
   # The app's own updater against the real releases on GitHub: the dev build
   # of desktop_run, on the Beta channel, installs the newest desktop release
-  # by itself (windows-updater.ps1, macos-updater.sh).
+  # by itself (windows-updater.ps1, macos-updater.sh). A build of any
+  # client branch will do: neodesk-desktop-release.yml --ref <branch>
+  # -f release=false.
   updater:
     if: contains(inputs.jobs, 'updater')
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2022, macos-15]
+        # xcode-27 is the runner image with macOS 27
+        os: [windows-2022, macos-15, xcode-27]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
     steps:
@@ -558,7 +561,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: updater-${{ runner.os }}-results
+          name: updater-${{ matrix.os }}-results
           path: out
 
   # The console built from server main with the renamed apps, end to end
