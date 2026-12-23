@@ -1391,6 +1391,10 @@ def win_desktop(c, invite, label):
             else:
                 info("w: the build under test has no device audit file; not required")
 
+    if setups:
+        with section("o: the organization's update policy (neodeskapp/neodesk-client-test#15)"):
+            update_policy(device_id, folder)
+
     # The build under test refuses its permanent password when the server
     # switches unattended access off (neodeskapp/neodesk#1017); a build
     # without it fails here, it isn't skipped
@@ -1632,6 +1636,68 @@ def ua_own_password_report(device_id, password):
     ua_viewer(device_id, password, "own password report only", gets_in=True)
 
 
+ORG_OF = {}
+
+
+def device_org(prefix, device_id):
+    """The organization the device is in, made and joined on first use."""
+    if device_id in ORG_OF:
+        return ORG_OF[device_id]
+    status, org = api_json("POST", "/api/org", {"name": "E2E policies", "slug": f"e2e-policies-{random.randrange(10**6)}"})
+    org_id = (org or {}).get("id") or (org or {}).get("ID")
+    check(f"{prefix}: an organization for the device", status == 201 and bool(org_id), f"HTTP {status} {json.dumps(org)[:200]}")
+    if not org_id:
+        return None
+    status, answer = api_json("POST", f"/api/org/{org_id}/devices", {"device_id": device_id})
+    if not check(f"{prefix}: the device joins the organization", status in (200, 201), f"HTTP {status} {json.dumps(answer)[:200]}"):
+        return None
+    ORG_OF[device_id] = org_id
+    return org_id
+
+
+UPDATE_OPTIONS = ("allow-auto-update", "update-channel")
+SERVER_MANAGED = "nd-server-managed"
+
+
+def update_policy(device_id, folder):
+    """o: the organization's update policy on the installed app
+    (neodeskapp/neodesk#378, #379, neodesk-client-test#15): it sets
+    automatic installs and the channel and marks both as the server's, the
+    device can't change them meanwhile, and gets its own values back when
+    the policy drops them."""
+    org_id = device_org("o", device_id)
+    if not org_id:
+        return
+    own = {"allow-auto-update": "Y", "update-channel": "stable"}
+    for key, value in own.items():
+        cli(folder, "--option", key, value)
+
+    def now():
+        return {key: cli(folder, "--option", key) for key in (*UPDATE_OPTIONS, SERVER_MANAGED)}
+
+    def policy(value):
+        status, answer = api_json("PUT", f"/api/org/{org_id}/policy/update", value)
+        check(f"o: the organization's update policy {json.dumps(value)}", status == 200, f"HTTP {status} {json.dumps(answer)[:200]}")
+
+    before = now()
+    check("o: before the policy the device has its own values, none managed", before == {**own, SERVER_MANAGED: ""}, before)
+    policy({"auto_update": False, "channel": "beta"})
+    try:
+        taken = lambda: (v := now()) and v["allow-auto-update"] == "N" and v["update-channel"] == "beta"  # noqa: E731
+        wait_for(taken, 300, 5)
+        got = now()
+        check("o: the app takes automatic installs off and the channel Beta from the policy", taken(), got)
+        check("o: the app marks both as managed", set(got[SERVER_MANAGED].split(",")) >= set(UPDATE_OPTIONS), got[SERVER_MANAGED])
+        said = [cli(folder, "--option", key, value) for key, value in own.items()]
+        time.sleep(3)
+        kept = now()
+        check("o: the device can't change a managed setting", kept == got, f"{kept} {said}")
+    finally:
+        policy({})
+    back = wait_for(lambda: now() == before, 300, 5)
+    check("o: with the policy dropped the device has its own values back, none managed", bool(back), now())
+
+
 def unattended_policy(c, device_id, set_password, folder=None):
     """v: the server's access policy switches unattended access off, first
     by the device's access rule, then by the organization's connection mode
@@ -1661,13 +1727,9 @@ def unattended_policy(c, device_id, set_password, folder=None):
             if folder:
                 ua_open_session_ends(folder, device_id, password, rule)
 
-        status, org = api_json("POST", "/api/org", {"name": "E2E unattended", "slug": f"e2e-unattended-{random.randrange(10**6)}"})
-        org_id = (org or {}).get("id") or (org or {}).get("ID")
-        check("v: an organization for the device", status == 201 and bool(org_id), f"HTTP {status} {json.dumps(org)[:200]}")
+        org_id = device_org("v", device_id)
         if not org_id:
             return
-        status, answer = api_json("POST", f"/api/org/{org_id}/devices", {"device_id": device_id})
-        check("v: the device joins the organization", status in (200, 201), f"HTTP {status} {json.dumps(answer)[:200]}")
 
         def mode(value):
             status, answer = api_json("PUT", f"/api/org/{org_id}/policy/connection", {"mode": value})
@@ -8192,6 +8254,8 @@ def main():
                 with section("e: silent install from the console"):
                     device_id = win_silent_install(c)
                 if device_id:
+                    with section("o: the organization's update policy (neodeskapp/neodesk-client-test#15)"):
+                        update_policy(device_id, PF / "NeoDesk Companion")
                     with section("h: resource control rules (neodeskapp/neodesk#481)"):
                         win_resource_rules(c, PF / "NeoDesk Companion", device_id, "NeoDesk Companion")
                     with section("j: monitor rules (neodeskapp/neodesk#707)"):
