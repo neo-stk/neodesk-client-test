@@ -6603,6 +6603,56 @@ def wazuh_lists_policy(wz, agent_id, name, label, mark, start="the job's restart
     return summary, checks
 
 
+VERSION_CHECK = 950005
+VERSION_KEY_WIN = r"HKLM:\SOFTWARE\NeoDesk\NeoDesk Headless"
+
+
+def check_result(checks, check_id):
+    """The result of one check in Wazuh's listing: passed, failed, or
+    "not applicable"."""
+    return next((ch.get("result") for ch in checks if str(ch.get("id")) == str(check_id)), None)
+
+
+def live_version_check(c, wz, device_id, conn, agent_id, manager, on_start):
+    """w: the policy's version check on a real Windows agent
+    (neodeskapp/neodesk#1139): it passes when the client's version is the
+    connection's minimum, fails when it is below it, and fails when the
+    registry value is missing. The value is in the 64-bit view of
+    HKLM\\SOFTWARE only, which the 32-bit agent has to read."""
+    value = ps(f"(Get-ItemProperty '{VERSION_KEY_WIN}').Version").strip()
+    core, _, suffix = value.partition("-")
+    if not check("w: the installed client keeps its version in the registry", re.fullmatch(r"\d+\.\d+\.\d+", core) is not None and not suffix, value):
+        return
+    other = ps("Test-Path 'HKLM:\\SOFTWARE\\WOW6432Node\\NeoDesk'").strip()
+    bits = ps(f"$b = [IO.File]::ReadAllBytes('{AGENT_WIN / 'wazuh-agent.exe'}'); '{{0:x4}}' -f [BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b, 60) + 4)").strip()
+    check("w: the agent is a 32-bit program and the 32-bit view has no NeoDesk key", bits == "014c" and other == "False", f"machine {bits}, WOW6432Node key {other}")
+    major, minor, patch = (int(n) for n in core.split("."))
+    for minimum, wanted, label in ((f"{major}.{minor}.{patch + 1}", "failed", "a client below the minimum"),
+                                   (core, "passed", "a client at the minimum")):
+        check(f"w: the minimum version becomes {minimum}", policy_switch(c, conn, True, minimum) == 200)
+        mark = len(agent_log())
+        final, _ = wazuh_install(c, device_id, conn, manager, f"w: an install with the minimum {minimum}", on_start)
+        name = managed_state().get("policy") or ""
+        check(f"w: the policy for {minimum} is in place", final.get("state") in ("installed", "connected") and policy_file(name)[0], f"{final.get('state')} {name}")
+        _, checks = wazuh_lists_policy(wz, agent_id, name, f"w: {label}", mark)
+        got = check_result(checks, VERSION_CHECK)
+        check(f"w: the version check of {label} ({value} for {minimum}): {wanted}", got == wanted, got)
+
+    def version_result():
+        return check_result(wz.call("GET", f"/sca/{agent_id}/checks/neodesk_client?limit=500")["data"]["affected_items"], VERSION_CHECK)
+    # The policy stays, only the value goes; the agent scans at its start
+    try:
+        ps(f"Remove-ItemProperty '{VERSION_KEY_WIN}' -Name Version")
+        gone = ps(f"(Get-Item '{VERSION_KEY_WIN}').Property -contains 'Version'").strip()
+        check("w: the registry value is gone, its key stays", gone == "False", gone)
+        restart_agent()
+        wait_for(lambda: version_result() == "failed", 90 + SCA_NEXT_SCAN, 15)
+        got = version_result()
+        check("w: the version check of a client without the value: failed", got == "failed", got)
+    finally:
+        ps(f"Set-ItemProperty '{VERSION_KEY_WIN}' -Name Version -Value '{value}'")
+
+
 def live_policy(c, wz, device_id, conn, agent_id, manager, on_start, start_mark):
     """w: NeoDesk's configuration-check policy on the agent NeoDesk
     installed (neodeskapp/neodesk#995): in place with its rights, named in
@@ -6619,22 +6669,20 @@ def live_policy(c, wz, device_id, conn, agent_id, manager, on_start, start_mark)
     neodesk_policy_part(name, 0, "w: the install's policy")
     summary, checks = wazuh_lists_policy(wz, agent_id, name, "w: the install's policy", start_mark, "the harness's restart")
     info("w: the policy's checks", [(ch.get("id"), ch.get("result"), ch.get("reason") or "", ch.get("title")) for ch in checks][:20])
-    # A changed policy (another minimum version) replaces the old file. On
-    # Windows the policy has no version check, so its text stays the same
+    # A changed policy (another minimum version) replaces the old file
     check("w: the policy's minimum version changes", policy_switch(c, conn, True, "1.6.1") == 200)
     mark = len(agent_log())
     final, _ = wazuh_install(c, device_id, conn, manager, "w: an install with the changed policy", on_start)
     new = managed_state().get("policy") or ""
+    check("w: the changed policy has another name, in place, and the old file is gone",
+          final.get("state") in ("installed", "connected") and new and new != name and policy_file(new)[0] and not policy_file(name)[0],
+          f"{final.get('state')} {final.get('code')} {name} -> {new}")
+    if new and new != name:
+        neodesk_policy_part(new, mark, "w: the changed policy")
+        wazuh_lists_policy(wz, agent_id, new, "w: the changed policy", mark)
     if WINDOWS:
-        check("w: on Windows the minimum version doesn't change the policy", final.get("state") in ("installed", "connected") and new == name,
-              f"{final.get('state')} {final.get('code')} {name} -> {new}")
-    else:
-        check("w: the changed policy has another name, in place, and the old file is gone",
-              final.get("state") in ("installed", "connected") and new and new != name and policy_file(new)[0] and not policy_file(name)[0],
-              f"{final.get('state')} {final.get('code')} {name} -> {new}")
-        if new and new != name:
-            neodesk_policy_part(new, mark, "w: the changed policy")
-            wazuh_lists_policy(wz, agent_id, new, "w: the changed policy", mark)
+        live_version_check(c, wz, device_id, conn, agent_id, manager, on_start)
+        new = managed_state().get("policy") or ""
     # The policy switched off: the next job takes the file and the block's line away
     check("w: the policy is switched off", policy_switch(c, conn, False) == 200)
     final, _ = wazuh_install(c, device_id, conn, manager, "w: an install with the policy off", on_start)
