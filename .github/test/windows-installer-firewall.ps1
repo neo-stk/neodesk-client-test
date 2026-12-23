@@ -203,6 +203,31 @@ foreach ($item in $products) {
         Clear-TestRules $product $installed
     }
 
+    # An update into another folder leaves nothing for the old one, and no
+    # rule of another program goes (neodesk#1218).
+    $moved = Join-Path $env:SystemDrive "$product moved\$product\neodesk.exe"
+    foreach ($policy in $false, $true) {
+        $name = if ($policy) { 'moved-no-rollback' } else { 'moved' }
+        Invoke-Msi @('/i', "`"$($item.ReleasedMsi)`"") "$product-$name-released"
+        Assert-Rules $product 2 "$name-released"
+        Add-TestRule 'neodesk Service' $other
+        Set-RollbackPolicy $policy
+        try {
+            Invoke-Msi @('/i', "`"$(Join-Path $env:RUNNER_TEMP "$product upgrade 2.msi")`"", "INSTALLFOLDER=`"$(Split-Path (Split-Path $moved))`"") "$product-$name-upgrade"
+        } finally {
+            Set-RollbackPolicy $false
+        }
+        Assert-Running $product
+        Assert-That (Test-Path $moved) "$product $name is in the new folder" $moved
+        Assert-Rules $product 0 "$name-old-folder"
+        Assert-Rules $product 2 "$name-new-folder" $moved
+        Assert-Rules $product 1 "$name-other-program" $other
+        Invoke-Msi @('/x', (Product-Code $product)) "$product-$name-remove"
+        Assert-Removed $product
+        Assert-Rules $product 0 "$name-removed" $moved
+        foreach ($program in $installed, $moved, $other) { Clear-TestRules $product $program }
+    }
+
     # Windows Installer skips commit actions with rollback disabled, by the
     # policy or by the property (neodesk#1175).
     foreach ($case in @(
