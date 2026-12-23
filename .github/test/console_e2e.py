@@ -8230,12 +8230,15 @@ def win_message(c, device_id, prefix):
     check(f"{prefix}: message shown in under {RESPONSE_TARGET} s from the API call", took < RESPONSE_TARGET, f"{took:.1f} s")
     time.sleep(2)
     shot("response-message")
-    dump = ui("dump", title)[1]
+    # The window's title says who sends it; the message's own title is the
+    # first line of its text
+    window = "From your IT (NeoDesk)"
+    dump = ui("dump", window)[1]
     (OUT / "response-message-ui.txt").write_text(dump, encoding="utf-8")
     # The box Windows draws for the service has no accessibility elements:
     # the screenshot shows its text, and Enter presses its one button
-    check(f"{prefix}: the message window is on the screen with its title", dump.startswith("WINDOW"), dump[:300])
-    code, out = ui("keys", title, text="{ENTER}")
+    check(f"{prefix}: the message window is on the screen and says it comes from the IT", dump.startswith("WINDOW"), dump[:300])
+    code, out = ui("keys", window, text="{ENTER}")
     info(f"{prefix}: pressing OK", out.strip()[-200:])
     done, _ = response_wait(c, device_id, action_id, FINAL, 60)
     check(f"{prefix}: OK pressed: the message is done with confirmed_at",
