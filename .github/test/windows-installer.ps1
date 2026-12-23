@@ -176,6 +176,19 @@ Info 'MSI: processes after the install over the running app' ((Processes) -join 
 Check 'MSI: still joined after the install over the running app' { Joined $id }
 Shot 'msi-over-running'
 
+# A silent exe install over the MSI is refused before it changes anything:
+# its caller reads the failure in the exit status, and the MSI stays
+# installed as it was (neodeskapp/neodesk#1155). Automatic updates are off
+# above: the first run of this check met one, which had replaced the
+# product it then removed
+$before = "$(Product-Code) $(App-Version) $((Get-CimInstance Win32_Service -Filter "Name='$service'").ProcessId)"
+$p = Start-Process $exe.FullName -ArgumentList '--silent-install' -PassThru
+$null = $p.Handle
+if (-not $p.WaitForExit(240000)) { Info 'exe install over the MSI still running' '' }
+Check 'exe: a silent install over the MSI ends with a failure exit status' { $p.HasExited -and $p.ExitCode -eq 1 } "exit $($p.ExitCode)"
+$after = "$(Product-Code) $(App-Version) $((Get-CimInstance Win32_Service -Filter "Name='$service'").ProcessId)"
+Check 'MSI: the same product, version and service process after the refused exe install' { $after -eq $before } "$before / $after"
+
 # Removal
 Get-Process neodesk -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle } | Stop-Process -Force
 $code = Msi 'MSI uninstall' @('/x', $product) 'msi-uninstall.log'
@@ -227,6 +240,24 @@ Check 'exe: settings kept by an install over the running app' { (Opt 'installer-
 Info 'exe: processes after the install over the running app' ((Processes) -join ' | ')
 Shot 'exe-over-running'
 Get-Process neodesk -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle } | Stop-Process -Force
+# A library the install can't replace fails it: another program holds one
+# that isn't the package's file. Free again, the next install replaces it
+# (neodeskapp/neodesk#1161)
+$library = Join-Path $dir 'dylib_virtual_display.dll'
+Add-Content -Path $library -Value 'old' -NoNewline
+$held = [IO.File]::Open($library, 'Open', 'Read', 'Read')
+$p = Start-Process $exe.FullName -ArgumentList '--silent-install' -PassThru
+$null = $p.Handle
+if (-not $p.WaitForExit(240000)) { Info 'exe install with a held library still running' '' }
+$held.Close()
+Check 'exe: an install that leaves an old library behind ends with a failure exit status' { $p.HasExited -and $p.ExitCode -eq 1 } "exit $($p.ExitCode)"
+$p = Start-Process $exe.FullName -ArgumentList '--silent-install' -PassThru
+$null = $p.Handle
+if (-not $p.WaitForExit(240000)) { Info 'exe install after the held library still running' '' }
+Check 'exe: the next install replaces the library and ends with exit status 0' { $p.HasExited -and $p.ExitCode -eq 0 } "exit $($p.ExitCode)"
+Set-Opt 'allow-auto-update' 'N'
+Start-Sleep 20
+Check 'exe: the service runs after the held library' { (Get-Service $service -ErrorAction Stop).Status -eq 'Running' }
 # A reinstall from a setup file whose name carries an invite of another
 # server: the installer hands the invite's server on, as the MSI's SERVER=
 # does, so the join after it asks for no Unlock (neodeskapp/neodesk#437)
