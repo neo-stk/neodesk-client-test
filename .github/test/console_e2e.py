@@ -5714,6 +5714,47 @@ def synced_state(c, device_id, conn, state):
     return wait_for(seen, 300, 15)
 
 
+# The most output of a script a device sends: its end (the client's
+# src/fleet/process.rs)
+SCRIPT_OUTPUT = 64_000
+
+
+def fleet_scripts(c, device_id):
+    """y: scripts through the console and their results over the heartbeat
+    (neodeskapp/neodesk#731): one that prints 100 kB between two short
+    ones, sent together. All three results arrive, the large one with the
+    end of its output, and it holds none of the others up."""
+    big = "[Console]::Out.Write('a' * 100000); [Console]::Out.Write('THE-END')" if WINDOWS else "head -c 100000 /dev/zero | tr '\\0' a; printf THE-END"
+    short = "Write-Output 'short-{0}'" if WINDOWS else "echo short-{0}"
+    tasks = {}
+    t0 = time.monotonic()
+    for name, script in (("first", short.format("first")), ("large", big), ("last", short.format("last"))):
+        status, answer = c.json("POST", "/api/panel/fleet/tasks", {"name": f"E2E {name}", "type": "script", "targets": device_id, "schedule_type": "immediate",
+                                                                   "schedule_value": "", "script": script, "retries": 0, "timeout_seconds": 60})
+        check(f"y: the console takes the {name} script", status == 201 and answer.get("queued") == 1, f"HTTP {status} {json.dumps(answer)[:300]}")
+        tasks[name] = answer.get("id")
+    seen = {}
+
+    def runs():
+        for name, task in tasks.items():
+            if task and name not in seen:
+                _, answer = c.json("GET", f"/api/panel/fleet/tasks/{task}/output")
+                run = next(iter(answer.get("runs") or []), {})
+                if run.get("status") in ("completed", "success", "failed", "timeout"):
+                    seen[name] = (run, time.monotonic() - t0)
+        return len(seen) == len(tasks)
+    wait_for(runs, 300, 3)
+    for name in ("first", "last"):
+        run, after = seen.get(name) or ({}, 0)
+        check(f"y: the {name} short script's result arrives", run.get("exit_code") == 0 and (run.get("output") or "").strip() == f"short-{name}",
+              f"{run.get('status')} exit {run.get('exit_code')} {(run.get('output') or '')[:120]!r} after {after:.0f} s")
+    run, after = seen.get("large") or ({}, 0)
+    output = run.get("output") or ""
+    check(f"y: the large script's result arrives with the last {SCRIPT_OUTPUT} bytes of its 100 kB",
+          run.get("exit_code") == 0 and len(output) == SCRIPT_OUTPUT and output.endswith("aaaTHE-END"),
+          f"{run.get('status')} exit {run.get('exit_code')} {len(output)} bytes, ends {output[-20:]!r} after {after:.0f} s")
+
+
 def fleet_output(c, task_id):
     status, answer = c.json("GET", f"/api/panel/fleet/tasks/{task_id}/output")
     return json.dumps(answer)
@@ -8189,12 +8230,15 @@ def win_message(c, device_id, prefix):
     check(f"{prefix}: message shown in under {RESPONSE_TARGET} s from the API call", took < RESPONSE_TARGET, f"{took:.1f} s")
     time.sleep(2)
     shot("response-message")
-    dump = ui("dump", title)[1]
+    # The window's title says who sends it; the message's own title is the
+    # first line of its text
+    window = "From your IT (NeoDesk)"
+    dump = ui("dump", window)[1]
     (OUT / "response-message-ui.txt").write_text(dump, encoding="utf-8")
     # The box Windows draws for the service has no accessibility elements:
     # the screenshot shows its text, and Enter presses its one button
-    check(f"{prefix}: the message window is on the screen with its title", dump.startswith("WINDOW"), dump[:300])
-    code, out = ui("keys", title, text="{ENTER}")
+    check(f"{prefix}: the message window is on the screen and says it comes from the IT", dump.startswith("WINDOW"), dump[:300])
+    code, out = ui("keys", window, text="{ENTER}")
     info(f"{prefix}: pressing OK", out.strip()[-200:])
     done, _ = response_wait(c, device_id, action_id, FINAL, 60)
     check(f"{prefix}: OK pressed: the message is done with confirmed_at",
@@ -8458,12 +8502,16 @@ def main():
             with section("j: NeoDesk Headless joins the console"):
                 device_id = win_headless(c)
             if device_id:
+                with section("y: scripts and their results (neodeskapp/neodesk#731)"):
+                    fleet_scripts(c, device_id)
                 win_disk_and_usage_rules(c, device_id, "NeoDesk Headless")
         elif PART == "linux-rules":
             device_id = None
             with section("k: NeoDesk Headless joins the console"):
                 device_id = linux_headless(c)
             if device_id:
+                with section("y: scripts and their results (neodeskapp/neodesk#731)"):
+                    fleet_scripts(c, device_id)
                 linux_disk_and_usage_rules(c, device_id)
         elif PART == "linux-wazuh":
             device_id = None
