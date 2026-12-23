@@ -1139,6 +1139,10 @@ def device_audit_windows(folder, device_id):
           bool(restarted) and "client.service.stopped" in kinds
           and kinds.index("client.service.stopped") < kinds.index("client.service.started"), kinds)
 
+    # The start line comes from the service, before it starts the --server
+    # that takes options: an option sent now reaches nobody
+    # (neodeskapp/neodesk#1048, #1172)
+    check("w: the restarted service's --server listens for options", bool(wait_for(main_pipe_up, 60, 0.5)))
     info("w: neodesk.exe --option nd-audit-file N", cli(folder, "--option", "nd-audit-file", "N"))
     def switched_off():
         lines = audit_lines()
@@ -1195,6 +1199,12 @@ def cli(folder, *args, timeout=60):
     code, out = run([str(Path(folder) / "neodesk.exe"), *args], timeout)
     lines = [line.strip() for line in out.splitlines() if line.strip()]
     return lines[-1] if lines else ""
+
+
+def main_pipe_up():
+    """Whether NeoDesk Desktop's --server listens on its main pipe, which
+    takes the command line's --option."""
+    return any(name.lower().endswith("neodesk\\query") for name in os.listdir(r"\\.\pipe"))
 
 
 def ui(action, title, name="", text="", index=0, x=None, y=None):
@@ -2685,11 +2695,15 @@ def linux_disk_and_usage_rules(c, device_id):
 
     with section("k: disk space per user (file system quotas)"):
         sh("sudo truncate -s 3G /var/tmp/rbq.img && sudo mkfs.ext4 -q -F -O quota -E quotatype=usrquota /var/tmp/rbq.img && "
-           "sudo mkdir -p /home2 && sudo mount -o loop /var/tmp/rbq.img /home2 && sudo useradd -m -d /home2/rbq rbq")
+           "sudo mkdir -p /home2 /var/tmp/rbskel && sudo mount -o loop /var/tmp/rbq.img /home2 && "
+           # An empty home: the runner image's /etc/skel holds its tools, more
+           # than the limit below (neodeskapp/neodesk#1171)
+           "sudo useradd -m -k /var/tmp/rbskel -d /home2/rbq rbq")
+        info("k: the test user's home", sh("sudo du -sh /home2/rbq /etc/skel")[1].split())
         fits = lambda: sh("sudo -u rbq fallocate -l 1500M /home2/rbq/big; r=$?; sudo rm -f /home2/rbq/big; exit $r")  # noqa: E731
         check("k: 1.5 GB fit into the test user's home before the rule", fits()[0] == 0)
         rc_rules(c, "k", {"quotas": {"disk_quota_bytes": 1_000_000_000}}, restart)
-        report = rc_report(c, "k", device_id, "quotas", ("compliant", "partial"), contains="1 GB for")
+        report = rc_report(c, "k", device_id, "quotas", ("compliant", "partial"), contains="1 GB for 1 user ")
         info("k: the usage limits report", report)
         code, out = fits()
         check("k: 1.5 GB don't fit any more (Disk quota exceeded)", code != 0 and "quota" in out.lower(), out.strip()[-200:])

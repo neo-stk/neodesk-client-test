@@ -1,10 +1,10 @@
 #!/bin/bash
 # The in-app updater of NeoDesk Desktop on macOS (test repo only). A dev
 # build (version <x.y.z>-dev.<n>) installed with its background service is
-# older than the published release candidate of the same version, so on the
-# Beta channel the service's own updater (running as root) must find that
-# release on GitHub, check it and swap the app by itself after the service
-# starts. With Install updates automatically off it must leave the app alone.
+# older than the published release of the same version, so on the Beta
+# channel, which takes release candidates and stable releases, the service's
+# own updater (running as root) must find the newest one on GitHub, check it
+# and swap the app by itself after the service starts. With Install updates automatically off it must leave the app alone.
 # Env: NEW_DMG (the dev build), NEW_SRC (source checkout of its commit),
 # TARGET (the release version Beta should reach), OUT, HERE (this folder),
 # MAC_NOTARISED (yes, or auto: check the notarisation of a signed build).
@@ -122,7 +122,7 @@ sleep 120
 check "Beta with automatic updates off keeps the dev build" test "$(bundle_build)" = "$START"
 save_logs off
 
-# Beta, on: the service installs the release candidate by itself.
+# Beta, on: the service installs the newest release by itself.
 set_opt allow-auto-update Y
 restart_service
 updated=0
