@@ -2499,7 +2499,7 @@ def win_headless(c):
     info("j: install.ps1", f"exit {code} {out.strip()[-300:]}")
     check("j: NeoDesk Headless is installed with its service", service("NeoDesk Headless") == "Running", service("NeoDesk Headless"))
     settings_commands("j", [HEADLESS_WIN / "neodesk.exe"], "Restart-Service -Name 'NeoDesk Headless' -Force",
-                      r"C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\NeoDesk Headless\config\*2.toml", "--no-pin")
+                      r"C:\ProgramData\NeoDesk Headless\config\*2.toml", "--no-pin")
     status, made = c.json("POST", "/api/panel/tokens", {"name": "e2e headless"})
     token = made.get("token") or (made.get("data") or {}).get("token") or ""
     remember_secret(token)

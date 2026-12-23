@@ -87,16 +87,18 @@ def wait_for(test, seconds=60):
     return False
 
 
-def pin_line():
-    text = ""
+def settings_text():
     if a.sudo:
-        text = subprocess.run(f"sudo sh -c {shlex.quote('cat ' + a.settings)}", shell=True, capture_output=True, text=True).stdout
-    else:
-        for path in glob.glob(a.settings):
-            with open(path, encoding="utf-8", errors="replace") as f:
-                text += f.read()
-    found = re.search(r"^unlock_pin *= *['\"]([^'\"]+)['\"]", text, re.M)
-    return bool(found)
+        return subprocess.run(f"sudo sh -c {shlex.quote('cat ' + a.settings)}", shell=True, capture_output=True, text=True).stdout
+    text = ""
+    for path in glob.glob(a.settings):
+        with open(path, encoding="utf-8", errors="replace") as f:
+            text += f.read()
+    return text
+
+
+def pin_line():
+    return bool(re.search(r"^unlock_pin *= *['\"]([^'\"]+)['\"]", settings_text(), re.M))
 
 
 class Yes(BaseHTTPRequestHandler):
@@ -175,7 +177,7 @@ after_restart("--config", ["--config", f"host={want['custom-rendezvous-server']}
 
 if not a.no_pin:
     app("--set-unlock-pin", "")
-    check("--set-unlock-pin: no PIN before", wait_for(lambda: not pin_line(), 10))
+    check("--set-unlock-pin: the service's settings file is there and holds no PIN before", wait_for(lambda: settings_text() and not pin_line(), 10), a.settings)
     after_restart("--set-unlock-pin", ["--set-unlock-pin", "2468"], pin_line)
     app("--set-unlock-pin", "")
 
