@@ -714,12 +714,17 @@ def import_new_release(c):
     return portal
 
 
+# An invite hands out the Companion since server 4.1.0, and NeoDesk Desktop
+# to who asks for it; older servers have Desktop only and take the query too
+FOR_DESKTOP = "?app=desktop"
+
+
 def wait_for_releases(code_support, code_join):
     """A server that kept releases from before the restart serves them while
     it looks again; wait until the links name the test releases."""
     def fresh():
         _, support = fetch_json(f"{CONSOLE}/api/onboard/public/{code_support}")
-        _, join = fetch_json(f"{CONSOLE}/api/onboard/public/{code_join}")
+        _, join = fetch_json(f"{CONSOLE}/api/onboard/public/{code_join}{FOR_DESKTOP}")
         s = {d.get("version") for d in support.get("downloads", []) if d.get("os") == "windows"}
         j = {d.get("version") for d in join.get("downloads", [])}
         return s == {COMPANION_TAG.split("-v", 1)[1]} and j == {DESKTOP_TAG.split("-v", 1)[1]}
@@ -753,8 +758,8 @@ def support_page(code, label, systems=None):
 
 
 def invite_page(code, label, system, arch, fmt):
-    """a: the invite's page and its package for this system."""
-    status, page = fetch_json(f"{CONSOLE}/api/onboard/public/{code}")
+    """a: the invite's page for NeoDesk Desktop and its package for this system."""
+    status, page = fetch_json(f"{CONSOLE}/api/onboard/public/{code}{FOR_DESKTOP}")
     check(f"a: {label}'s page answers as an invite", status == 200 and page.get("kind") == "join", f"HTTP {status} {page.get('kind')} {page.get('release_error', '')}")
     info(f"a: {label} offers", [f"{d.get('os')}/{d.get('arch')}/{d.get('format')} {d.get('version')}" for d in page.get("downloads", [])])
     for d in page.get("downloads", []):
@@ -3173,8 +3178,9 @@ def linux_invite(c, invite, label):
     code = invite["code"]
     page, name, body = invite_page(code, label, "linux", "x64", "deb")
     command = page.get("install_command", "")
-    check("a: the invite's page gives the install command", command == f"curl -fsSL '{CONSOLE}/join/{code}/install.sh' | sudo sh", command)
-    status, _, script = fetch(f"{CONSOLE}/join/{code}/install.sh")
+    script_url = f"{CONSOLE}/join/{code}/install.sh" + (FOR_DESKTOP if page.get("app") else "")
+    check("a: the invite's page gives the install command", command == f"curl -fsSL '{script_url}' | sudo sh", command)
+    status, _, script = fetch(script_url)
     (OUT / "install.sh").write_bytes(script)
     code_limit_pause()
     # The runner's sudo keeps the caller's environment (its home and config
