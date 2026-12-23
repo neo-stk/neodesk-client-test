@@ -29,6 +29,12 @@ main (test repo only). One part per job:
     win-connect    the Companion's program .exe started without installing:
                    setup with an invite, the home under the note that it
                    isn't installed, then Install, which keeps its ID
+    linux-desktop  NeoDesk Desktop of desktop_run as it runs for a person
+                   on Linux: a signed-in desktop session (linux-desktop.sh),
+                   the service's own --server in it, its heartbeats, the
+                   server's unattended access rule, who may talk to its
+                   sockets, a terminal in the session and none at the
+                   login screen
     linux-pair     the Companion's Linux files put in place by hand, joined
                    without a token, approved from the console
     mac            quick support from the link's disk image
@@ -1017,6 +1023,8 @@ def server_log_text():
 
 def audit_lines():
     """The device audit file's lines as JSON objects; a line that isn't JSON comes back as None."""
+    if not WINDOWS:
+        return audit_lines_linux()
     try:
         text = AUDIT_FILE.read_text("utf-8")
     except OSError:
@@ -1407,7 +1415,10 @@ UA_REFUSED = "The permanent password was not tried: the server switched unattend
 
 
 def ua_log_text():
-    """The computer's own log (the Windows service's)."""
+    """The computer's own log (the Windows service's; on Linux the
+    person's --server's)."""
+    if not WINDOWS:
+        return sh(f"sudo sh -c 'cat \"/home/{LINUX_PERSON}/.local/share/logs/NeoDesk Desktop/server/\"*.log' 2>/dev/null")[1]
     return server_log_text()
 
 
@@ -1578,18 +1589,23 @@ def ua_device_token(device_id):
     """The device token NeoDesk Desktop keeps for its server (a LocalConfig
     option in a _local.toml of the service's profiles), for the device's
     own requests; "" when none is found. Never logged: the logs are public."""
-    roots = [Path(os.environ.get("APPDATA", "")), Path(os.environ.get("ProgramData", r"C:\ProgramData")),
-             Path(r"C:\Windows\ServiceProfiles\LocalService\AppData\Roaming"),
-             Path(r"C:\Windows\System32\config\systemprofile\AppData\Roaming")]
-    for root in roots:
-        for file in sorted(root.glob("NeoDesk*/config/*_local.toml")) if root.is_dir() else []:
-            try:
-                text = file.read_text(encoding="utf-8", errors="replace")
-            except OSError:
-                continue
-            values = dict(re.findall(r"""^\s*['"]?(neodesk-device-token(?:-id)?)['"]?\s*=\s*['"]([^'"]*)['"]""", text, re.M))
-            if values.get("neodesk-device-token") and values.get("neodesk-device-token-id", device_id) == device_id:
-                return values["neodesk-device-token"]
+    def stored():
+        if not WINDOWS:
+            yield sh(f"sudo sh -c 'cat /home/{LINUX_PERSON}/.config/neodesk*/*_local.toml' 2>/dev/null")[1]
+            return
+        roots = [Path(os.environ.get("APPDATA", "")), Path(os.environ.get("ProgramData", r"C:\ProgramData")),
+                 Path(r"C:\Windows\ServiceProfiles\LocalService\AppData\Roaming"),
+                 Path(r"C:\Windows\System32\config\systemprofile\AppData\Roaming")]
+        for root in roots:
+            for file in sorted(root.glob("NeoDesk*/config/*_local.toml")) if root.is_dir() else []:
+                try:
+                    yield file.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    continue
+    for text in stored():
+        values = dict(re.findall(r"""^\s*['"]?(neodesk-device-token(?:-id)?)['"]?\s*=\s*['"]([^'"]*)['"]""", text, re.M))
+        if values.get("neodesk-device-token") and values.get("neodesk-device-token-id", device_id) == device_id:
+            return values["neodesk-device-token"]
     return ""
 
 
@@ -3277,6 +3293,137 @@ def linux_app(*args, timeout=60):
     _, out = run(ROOT_ENV + [LINUX_APP, *args], timeout)
     lines = [line.strip() for line in out.splitlines() if line.strip()]
     return lines[-1] if lines else ""
+
+
+LINUX_PERSON = "ndperson"
+
+
+def desktop_session(action):
+    code, out = run(["bash", str(HERE / "linux-desktop.sh"), action, LINUX_PERSON], 600)
+    return code == 0, out.strip()[-600:]
+
+
+def linux_servers():
+    """The --server processes with their accounts."""
+    return [line.strip() for line in sh("ps -eo user:20,args | grep -- '--server' | grep '/usr/share/neodesk/neodesk' | grep -v 'sudo \\|grep '")[1].splitlines()]
+
+
+def linux_sockets():
+    """s: who gets into Desktop's sockets (neodeskapp/neodesk#1143): root
+    may read the person's settings, which shows that the question is
+    understood; another program of the person and another account may not,
+    and nobody but the app gets into the root service's."""
+    uid = sh(f"id -u {LINUX_PERSON}")[1].strip()
+    folder = Path("/tmp/ndprobe")
+    folder.mkdir(exist_ok=True)
+    shutil.copy(HERE / "ipc_probe.py", folder)
+    sh(f"chmod -R a+rX {folder}")
+
+    def probe(account, path):
+        return sh(f"sudo -u {account} /usr/bin/python3 {folder}/ipc_probe.py {path} 2>/dev/null")[1].strip()
+
+    main = f"/tmp/neodesk-{uid}/ipc"
+    service = [f"/tmp/neodesk-service/ipc{name}" for name in ("_service", "_service_audit", "_uinput_keyboard", "_uinput_mouse", "_uinput_control")]
+    cases = [("root", main, "answered"), (LINUX_PERSON, main, "refused"), ("nobody", main, "denied")]
+    cases += [(account, path, "refused") for path in service for account in (LINUX_PERSON, "nobody")]
+    for account, path, want in cases:
+        got = probe(account, path)
+        check(f"s: another program as {account} at {path} is {want}", got == want, got)
+    shutil.rmtree(folder)
+    info("s: what the app logged", [line[-260:] for line in sh(
+        f"sudo grep -rhE 'Rejected ' '/home/{LINUX_PERSON}/.local/share/logs' /root/.local/share/logs 2>/dev/null")[1].splitlines()][-8:])
+    check("s: the app itself still reads its settings", linux_app("--option", "key") == server_key())
+
+
+TERMINAL_REFUSED = "Remote terminal access requires an active desktop session"
+
+
+def linux_shells():
+    """The shells the --server opened for terminal sessions: its own
+    children on a terminal, as account and command."""
+    pids = [pid for pid in sh("pgrep -f '^/usr/share/neodesk/neodesk --server'")[1].split() if pid.isdigit()]
+    out = sh(f"ps -o user:20=,tty=,args= --ppid {','.join(pids)}")[1] if pids else ""
+    return [line.strip() for line in out.splitlines() if " pts/" in line]
+
+
+def linux_terminal_refusals():
+    """How often a --server turned a terminal down for want of a desktop
+    session, by the logs of the person's and the login screen's."""
+    return int(sh("sudo sh -c 'cat /home/*/.local/share/logs/*/server/*.log /var/lib/lightdm/.local/share/logs/*/server/*.log 2>/dev/null' "
+                  f"| grep -c 'Terminal session-user authorization failed.*{TERMINAL_REFUSED}'")[1].strip().splitlines()[-1] or 0)
+
+
+def linux_terminal(device_id, password, test):
+    """A terminal from NeoDesk Desktop's --terminal to this computer, from
+    the person's session; what test() gives once it holds, before the
+    caller goes away. (The Viewer asks without a password first, and
+    Desktop then waits for the person's Allow.)"""
+    caller = subprocess.Popen(["sudo", "-u", LINUX_PERSON, "env", "DISPLAY=:0", f"XAUTHORITY=/home/{LINUX_PERSON}/.Xauthority", f"HOME=/home/{LINUX_PERSON}",
+                               "/usr/share/neodesk/neodesk", "--terminal", device_id, "--password", password],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        return wait_for(test, 60, 1)
+    finally:
+        sh("sudo pkill -f '^/usr/share/neodesk/neodesk --terminal'; true")
+        caller.wait(30)
+
+
+def linux_desktop(c):
+    """x: NeoDesk Desktop as it runs for a signed-in person on Linux
+    (neodeskapp/neodesk#1043, #1143)."""
+    deb = next(iter(sorted(p for p in Path(os.environ.get("RUN_DESKTOP", "run-desktop")).rglob("neodesk-*.deb") if p.is_file())), None)
+    if not check("x: the Desktop build's deb is there", bool(deb), deb):
+        return
+    up, out = desktop_session("up")
+    if not check("x: a person is signed in to a desktop on seat0", up, out):
+        return
+    info("x: the session's setup said", out)
+    code, out = sh(f"sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq '{deb}'", 900)
+    check("x: NeoDesk Desktop installs with its service", code == 0 and sh("systemctl is-active neodesk")[1].strip() == "active", out.strip()[-300:])
+    servers = wait_for(lambda: [line for line in linux_servers() if line.startswith(LINUX_PERSON)], 60, 2)
+    check("x: the service starts --server for the person", bool(servers) and "--logind-session" not in "".join(servers or []), linux_servers())
+    device_id = wait_for(lambda: re.fullmatch(r"\d{6,}", linux_app("--get-id")) and linux_app("--get-id"), 60, 2) or ""
+    if not check("x: Desktop has an ID", bool(device_id), device_id):
+        return
+    set_server_by_cli(lambda option, value: linux_app("--option", option, value))
+    approve_if_waiting(c, "x", device_id)
+    # The version reaches the server with the sealed heartbeats and what
+    # follows them, not with the signal server's registration
+    version = sh("dpkg-query -W -f '${Version}' neodesk")[1].split("~")[0].split("-")[0]
+    beats = wait_for(lambda: (p := peer(device_id) or {}).get("live_online") is True and str(p.get("version") or "").startswith(version) and p, 180, 3)
+    check("x: Desktop heartbeats: online with its own version", bool(beats), f"{version} {short(peer(device_id), ('id', 'live_online', 'version', 'last_online'))}")
+    check("x: Desktop keeps its settings in the person's own folder",
+          sh(f"sudo sh -c 'ls /home/{LINUX_PERSON}/.config/neodesk*/*2.toml'")[0] == 0)
+    linux_app("--option", "nd-audit-file", "Y")
+    held = {}
+
+    def set_password(value):
+        held["password"] = value
+        info("v: neodesk --password", linux_app("--password", value))
+    with section("v: unattended access off in the server's policy, on Linux (neodeskapp/neodesk#1017)"):
+        unattended_policy(c, device_id, set_password)
+    with section("s: who may talk to Desktop's sockets (neodeskapp/neodesk#1143)"):
+        linux_sockets()
+    with section("t: terminals only in an active desktop session (neodeskapp/neodesk#1143)"):
+        password = held["password"]
+        shells = linux_terminal(device_id, password, linux_shells) or []
+        check("t: in the person's session a terminal opens a shell as the person", bool(shells) and all(line.startswith(LINUX_PERSON) for line in shells), shells)
+        closed = wait_for(lambda: not linux_shells(), 60, 2)
+        info("t: the shell ends with its caller", f"{bool(closed)} {linux_shells()}")
+        check("t: no terminal was refused there", linux_terminal_refusals() == 0, linux_terminal_refusals())
+        shown, out = desktop_session("greeter")
+        check("t: the login screen is the active session", shown, out)
+        marked = wait_for(lambda: [line for line in linux_servers() if line.endswith("--logind-session=")], 60, 2)
+        check("t: the service's --server is the login screen's, marked as one", bool(marked), linux_servers())
+        time.sleep(15)
+        old = linux_shells()
+        refused = linux_terminal(device_id, password, linux_terminal_refusals)
+        opened = [line for line in linux_shells() if line not in old]
+        check("t: at the login screen the computer refuses a terminal for want of a desktop session", bool(refused) and not opened, f"refusals {refused}, shells {opened}")
+        shown, out = desktop_session("back")
+        check("t: the person's session is active again", shown, out)
+        again = wait_for(lambda: [line for line in linux_servers() if line.startswith(LINUX_PERSON) and "--logind-session" not in line], 60, 2)
+        check("t: the service starts the person's --server again", bool(again), linux_servers())
 
 
 def set_server_by_cli(set_option):
@@ -5201,7 +5348,8 @@ def keep_app_logs():
                f"sudo cp /var/log/*service.err /var/log/*service.out '{target}/root/' 2>/dev/null; sudo chown -R $(id -u) '{target}'; true")
         else:
             sh(f"mkdir -p '{target}/user' '{target}/root'; cp -r ~/.local/share/logs/. '{target}/user/' 2>/dev/null; "
-               f"sudo cp -r /root/.local/share/logs/. '{target}/root/' 2>/dev/null; sudo chown -R $(id -u) '{target}'; true")
+               f"sudo cp -r /root/.local/share/logs/. '{target}/root/' 2>/dev/null; "
+               f"sudo cp -r /home/{LINUX_PERSON}/.local/share/logs '{target}/person' 2>/dev/null; sudo cp -r /var/lib/lightdm/.local/share/logs '{target}/greeter' 2>/dev/null; sudo chown -R $(id -u) '{target}'; true")
     except Exception as err:  # noqa: BLE001
         info("app logs not kept", repr(err))
 
@@ -8051,6 +8199,9 @@ def main():
         elif PART == "mac":
             with section("d: quick support on macOS"):
                 mac_quick_support(c, support, label)
+        elif PART == "linux-desktop":
+            with section("x: NeoDesk Desktop in a signed-in session on Linux (neodeskapp/neodesk#1043)"):
+                linux_desktop(c)
         elif PART == "linux-pair":
             with section("b: a Companion on Linux waits for approval"):
                 linux_pair(c, portal)
