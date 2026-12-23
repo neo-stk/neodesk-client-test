@@ -238,8 +238,9 @@ if (Newer $env:TARGET '1.6.1') {
 } else {
   Info 'msi without firewall rules' "skipped: the MSI of $($env:TARGET) adds its rules whatever the install chose"
 }
+# KIND: msi or exe, for a job of its own; empty runs both
 $first = $true
-foreach ($install in $installs) {
+foreach ($install in $installs | Where-Object { $_.Kind -like "$($env:KIND)*" }) {
   if (-not $first) { Remove-App $install.Kind }
   $first = $false
   $script:firewall = $install.Firewall

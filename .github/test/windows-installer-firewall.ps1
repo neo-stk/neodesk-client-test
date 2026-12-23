@@ -161,12 +161,14 @@ function Set-RollbackPolicy([bool]$Disabled) {
     }
 }
 
+# One app per job when PRODUCT names it, else all three
+function Wanted([string]$Name) { -not $env:PRODUCT -or $env:PRODUCT -eq $Name }
 $products = @(
     @{ Name = 'NeoDesk Desktop'; Artifacts = $env:NEW_DESKTOP; ReleasedMsi = $env:RELEASED_DESKTOP_MSI },
     @{ Name = 'NeoDesk Companion'; Artifacts = $env:NEW_COMPANION; ReleasedMsi = $env:RELEASED_COMPANION_MSI }
 )
 
-foreach ($item in $products) {
+foreach ($item in $products | Where-Object { Wanted $_.Name }) {
     $product = $item.Name
     $msi = (Get-ChildItem $item.Artifacts -Filter 'neodesk-*.msi' -Recurse -File | Select-Object -First 1).FullName
     $exe = (Get-ChildItem $item.Artifacts -Filter 'neodesk-*.exe' -Recurse -File | Select-Object -First 1).FullName
@@ -380,34 +382,36 @@ foreach ($item in $products) {
     Assert-Rules $product 0 'exe-removed'
 }
 
-$product = 'NeoDesk Headless'
-$installer = (Get-ChildItem $env:NEW_HEADLESS -Filter install.ps1 -Recurse -File | Select-Object -First 1).FullName
-$command = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$installer`"")
-$invalid = Invoke-Installer powershell.exe ($command + @('-FirewallRules', '2'))
-Assert-That ($invalid -eq 1) "$product rejects an invalid value" "exit $invalid"
-if ($invalid -eq 0) { Invoke-Checked powershell.exe ($command + '-Uninstall') }
-Assert-Removed $product
+if (Wanted 'NeoDesk Headless') {
+    $product = 'NeoDesk Headless'
+    $installer = (Get-ChildItem $env:NEW_HEADLESS -Filter install.ps1 -Recurse -File | Select-Object -First 1).FullName
+    $command = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$installer`"")
+    $invalid = Invoke-Installer powershell.exe ($command + @('-FirewallRules', '2'))
+    Assert-That ($invalid -eq 1) "$product rejects an invalid value" "exit $invalid"
+    if ($invalid -eq 0) { Invoke-Checked powershell.exe ($command + '-Uninstall') }
+    Assert-Removed $product
 
-Invoke-Checked powershell.exe ($command + @('-FirewallRules', '0'))
-Assert-Running $product
-Assert-Rules $product 0 'opt-out'
-Invoke-Checked powershell.exe $command
-Assert-Running $product
-Assert-Rules $product 0 'update'
-Invoke-Checked powershell.exe ($command + '-Uninstall')
-Assert-Removed $product
+    Invoke-Checked powershell.exe ($command + @('-FirewallRules', '0'))
+    Assert-Running $product
+    Assert-Rules $product 0 'opt-out'
+    Invoke-Checked powershell.exe $command
+    Assert-Running $product
+    Assert-Rules $product 0 'update'
+    Invoke-Checked powershell.exe ($command + '-Uninstall')
+    Assert-Removed $product
 
-Invoke-Checked powershell.exe $command
-Assert-Running $product
-Assert-Rules $product 0 'default'
-Invoke-Checked powershell.exe ($command + @('-FirewallRules', '1'))
-Assert-Rules $product 2 'opt-in'
-Invoke-Checked powershell.exe $command
-Assert-Rules $product 2 'update-opt-in'
-Invoke-Checked powershell.exe ($command + @('-FirewallRules', '0'))
-Assert-Rules $product 0 'explicit-opt-out-over-opt-in'
-Invoke-Checked powershell.exe ($command + '-Uninstall')
-Assert-Removed $product
-Assert-Rules $product 0 'removed'
+    Invoke-Checked powershell.exe $command
+    Assert-Running $product
+    Assert-Rules $product 0 'default'
+    Invoke-Checked powershell.exe ($command + @('-FirewallRules', '1'))
+    Assert-Rules $product 2 'opt-in'
+    Invoke-Checked powershell.exe $command
+    Assert-Rules $product 2 'update-opt-in'
+    Invoke-Checked powershell.exe ($command + @('-FirewallRules', '0'))
+    Assert-Rules $product 0 'explicit-opt-out-over-opt-in'
+    Invoke-Checked powershell.exe ($command + '-Uninstall')
+    Assert-Removed $product
+    Assert-Rules $product 0 'removed'
+}
 
 if ($script:failures) { throw "$script:failures firewall assertions failed" }
