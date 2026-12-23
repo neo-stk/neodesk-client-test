@@ -139,6 +139,14 @@ Start-Sleep 5
 Shot 'security-changed'
 $after = (Run $app @('--option', 'enable-keyboard')).Out
 Check 'the unlocked window changes a locked setting' { $after -ne $before } "before '$before' after '$after'"
+
+# 8. Each settings command right after a restart of the service
+# (neodeskapp/neodesk#1251); the window goes first, the service restarts often
+Get-CimInstance Win32_Process -Filter "Name='neodesk.exe'" | Where-Object { $_.CommandLine -match 'neodesk\.exe"?\s*$' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+python (Join-Path $PSScriptRoot 'settings_commands.py') --app $app --restart "Restart-Service -Name 'NeoDesk Desktop' -Force" `
+  --settings 'C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\NeoDesk Desktop\config\*2.toml' --out $results
+if ($LASTEXITCODE -gt 1) { Record FAIL 'settings commands: the script ran' "exit $LASTEXITCODE" }
+
 foreach ($d in $serviceLogDirs) { if (Test-Path $d) { Copy-Item $d (Join-Path $env:OUT ('service-log-' + (Split-Path $d -Leaf))) -Recurse -Force -ErrorAction SilentlyContinue } }
 Info 'service log files' ((Get-ChildItem $serviceLogDirs -Recurse -Filter '*.log' -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }) -join '; ')
 Copy-Item (Join-Path $env:APPDATA 'NeoDesk Desktop\log') (Join-Path $env:OUT 'user-log') -Recurse -Force -ErrorAction SilentlyContinue
