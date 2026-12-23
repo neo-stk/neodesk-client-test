@@ -24,7 +24,9 @@ main (test repo only). One part per job:
     win-portable   first sessions to a portable Desktop its person started
                    without elevation (neodeskapp/neodesk#1169): E2E_MODE
                    new is desktop_run's build, old the released Desktop of
-                   the fetch step; the Viewer in a browser, pictures and
+                   the fetch step, standard desktop_run's build started by
+                   a person without administrator rights, whose UAC prompt
+                   a separate administrator approves; the Viewer in a browser, pictures and
                    elements of the connection window during each session
     win-connect    the Companion's program .exe started without installing:
                    setup with an invite, the home under the note that it
@@ -2948,6 +2950,9 @@ def win_program(c, portal):
 
 
 PORTABLE_PERSON = "ndperson"
+# The administrator who approves the prompt of a person without
+# administrator rights (E2E_MODE=standard)
+PORTABLE_ADMIN = "ndadmin"
 
 
 def person_ps(script, timeout=120):
@@ -2978,12 +2983,29 @@ def person_log_lines(pattern):
 
 
 def portable_admission(lines, mode, helper):
-    expected = (r"Portable service ipc peer runs as LocalSystem by its pipe token" if mode == "new" else
+    expected = (r"Portable service ipc peer runs as LocalSystem by its pipe token" if mode in ("new", "standard") else
                 r"Portable service ipc peer identity unavailable.*continue with ACL\+token-gated flow")
     if any("Rejected" in line for line in lines):
         return False
     return any(re.search(expected, line) and f"peer_pid=Some({helper})" in line and "Got portable service ipc connection" in following
                for line, following in zip(lines, lines[1:]))
+
+
+def portable_approve():
+    """The prompt a person without administrator rights gets after Elevate,
+    approved with a separate administrator's account on the secure desktop
+    (windows-uac-approve.ps1), nothing of it in the log or a picture."""
+    session = "(Get-Process -Id $PID).SessionId"
+    up = lambda: ps(f"(Get-Process consent -ErrorAction SilentlyContinue | Where-Object SessionId -eq {session}).Id")  # noqa: E731
+    asked = wait_for(up, 30, 1)
+    if not check("p: Elevate asks for an administrator on the secure desktop", bool(asked and asked.isdigit()), asked):
+        return
+    check("p: no helper runs while the prompt is up", not any("--run-as-system" in line for line in processes()))
+    time.sleep(4)
+    code, out = run(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(HERE / "windows-uac-approve.ps1"),
+                     "-User", PORTABLE_ADMIN], 180)
+    out = out.replace(os.environ["ND_ADMIN_PW"], "<password>")
+    check("p: the separate administrator approves the prompt", code == 0, out.strip()[-400:])
 
 
 def portable_prompt(hold):
@@ -3013,8 +3035,9 @@ def portable_prompt(hold):
             words, _ = read(str(picture))
             text = re.sub("[^a-z]", "", "".join(word[1] for word in words or []).lower())
             if "notepad" in text and ("useraccountcontrol" in text or "doyouwanttoallowthisapp" in text):
-                shutil.copyfile(picture, OUT / "viewer-uac.png")
-                check("p: the Viewer sees the UAC prompt", True, "User Account Control: Notepad (viewer-uac.png)")
+                if MODE != "standard":  # there the prompt is a sign-in form
+                    shutil.copyfile(picture, OUT / "viewer-uac.png")
+                check("p: the Viewer sees the UAC prompt", True, "User Account Control: Notepad")
                 return
         check("p: the Viewer sees the UAC prompt", False, "no prompt text in the Viewer's session")
     finally:
@@ -3032,9 +3055,13 @@ def win_portable_sessions(c):
     capture helper runs as SYSTEM and the launcher, which can't open the
     helper's process, has to take it by its pipe token. The Viewer must see
     Notepad's UAC prompt. Mode new checks the pipe token; control checks the
-    earlier path in desktop_run, old in old_desktop (neodeskapp/neodesk#1170)."""
-    if not check("p: known portable mode", MODE in ("new", "control", "old"), MODE):
+    earlier path in desktop_run, old in old_desktop (neodeskapp/neodesk#1170).
+    In mode standard the person has no administrator rights: after Elevate a
+    separate administrator approves the prompt, and the rest is as in new
+    (neodeskapp/neodesk#1176)."""
+    if not check("p: known portable mode", MODE in ("new", "standard", "control", "old"), MODE):
         return
+    standard = MODE == "standard"
     folder = Path("portable-old" if MODE == "old" else "portable-new")
     exe = next(iter(sorted(folder.rglob("neodesk-*x86_64.exe"))), None)
     check(f"p: the {MODE} portable program is there", exe is not None, sorted(str(x) for x in folder.rglob("*"))[:10])
@@ -3042,13 +3069,17 @@ def win_portable_sessions(c):
         return
     info("p: program", exe.name)
     # The person: an administrator of this computer whose programs run
-    # without elevation
+    # without elevation, or in mode standard a user without the rights
     os.environ["ND_PERSON_PW"] = "Nd-" + uuid.uuid4().hex[:16] + "!a1"
+    os.environ["ND_ADMIN_PW"] = "Nd-" + uuid.uuid4().hex[:16] + "!b2"
+    group, administrator = ("Users", PORTABLE_ADMIN) if standard else ("Administrators", PORTABLE_PERSON)
     made = ps("Set-Service seclogon -StartupType Manual; Start-Service seclogon; "
               f"New-LocalUser -Name {PORTABLE_PERSON} -Password (ConvertTo-SecureString $env:ND_PERSON_PW -AsPlainText -Force) -PasswordNeverExpires | Out-Null; "
-              f"Add-LocalGroupMember -Group Administrators -Member {PORTABLE_PERSON}; "
-              f"(Get-LocalGroupMember Administrators | Where-Object Name -like '*{PORTABLE_PERSON}').Name", 120)
-    check("p: the person's account belongs to Administrators", made.endswith(PORTABLE_PERSON), made)
+              f"Add-LocalGroupMember -Group {group} -Member {PORTABLE_PERSON}; "
+              + (f"New-LocalUser -Name {PORTABLE_ADMIN} -Password (ConvertTo-SecureString $env:ND_ADMIN_PW -AsPlainText -Force) -PasswordNeverExpires | Out-Null; "
+                 f"Add-LocalGroupMember -Group Administrators -Member {PORTABLE_ADMIN}; " if standard else "")
+              + "(Get-LocalGroupMember Administrators).Name -replace '^.*\\\\'", 120).split()
+    check(f"p: the person's account belongs to {group}", administrator in made and (PORTABLE_PERSON in made) != standard, made)
     policy = ps(r"$policy = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'; "
                 '"EnableLUA=$($policy.EnableLUA) PromptOnSecureDesktop=$($policy.PromptOnSecureDesktop) ConsentPromptBehaviorUser=$($policy.ConsentPromptBehaviorUser)"')
     check("p: UAC is on", "EnableLUA=1" in policy, policy)
@@ -3125,6 +3156,8 @@ def win_portable_sessions(c):
             cm_title = next((title.split(":", 1)[1] for title in titles if "neodesk-web" in title.lower()), "")
             code, result = ui("click", cm_title, "Elevate") if cm_title else (1, titles)
             check(f"p: {label}: click Elevate in {cm_title!r}", code == 0, result)
+            if standard:
+                portable_approve()
             helper = wait_for(lambda: ps("Get-CimInstance Win32_Process -Filter \"Name like 'neodesk%'\" | "
                                         "Where-Object CommandLine -like '*--run-as-system*' | ForEach-Object { "
                                         "if ((Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid).Sid -eq 'S-1-5-18') { $_.ProcessId } }"), 35, 2)
@@ -7889,9 +7922,10 @@ def main():
             win_portable_sessions(sign_in("new"))
         finally:
             os.environ.pop("ND_PERSON_PW", None)
+            os.environ.pop("ND_ADMIN_PW", None)
             for line in processes():
                 kill_tree(line.split("/", 1)[0])
-            ps(f"Remove-LocalUser -Name {PORTABLE_PERSON} -ErrorAction SilentlyContinue", 60)
+            ps(f"Remove-LocalUser -Name {PORTABLE_PERSON}, {PORTABLE_ADMIN} -ErrorAction SilentlyContinue", 60)
             keep_app_logs()
             info("processes at the end", processes())
             server.stop()
