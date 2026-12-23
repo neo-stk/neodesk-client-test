@@ -258,11 +258,15 @@ Info 'Companion UpgradeCode old/new' "$oc / $nc"
 $oldCName = Msi-Property $oldC.FullName 'ProductName'
 $renamedC = $oldCName -ne 'NeoDesk Companion'
 Info 'old Companion name' "$oldCName (renamed by the update: $renamedC)"
+# A Companion before 0.0.18 derives Desktop's ID from the computer; later
+# ones have an ID of their own (neodeskapp/neodesk#616)
+$sharedId = $oldC.Name -match '-(\d+\.\d+\.\d+)(-[^-]+)?-x64\.msi$' -and [version]$Matches[1] -lt [version]'0.0.18'
+Info "old Companion shares Desktop's ID" $sharedId
 Check "Companion MSI keeps the upgrade code of $oldCName" { $oc -and $oc -eq $nc }
 Check 'new Companion MSI product name is NeoDesk Companion' { (Msi-Property $newC.FullName 'ProductName') -eq 'NeoDesk Companion' }
 $silent = @('SERVER=127.0.0.1:21116', "KEY=$key", 'API=http://127.0.0.1:21114')
-# A Companion installed today without Desktop: the ID it derives from the
-# computer, Desktop's, which the update must keep (neodeskapp/neodesk#616)
+# A Companion installed without Desktop: whichever ID it has, the update
+# must keep it (neodeskapp/neodesk#616)
 Clear-Config 'NeoDesk Companion'
 Msi 'old Companion (silent install)' $oldC.FullName 'old-companion.log' $silent | Out-Null
 Start-Sleep 10
@@ -274,7 +278,12 @@ Set-Opt $oldCDir 'rename-test-marker' 'kept'
 Start-Sleep 5
 $oldCId = Get-Id $oldCDir
 Info 'old Companion ID' $oldCId
-Check 'old Companion has the ID derived from the computer, as Desktop' { $oldCId -and $oldCId -eq $oldId }
+if ($sharedId) {
+  Check 'old Companion has the ID derived from the computer, as Desktop' { $oldCId -and $oldCId -eq $oldId }
+} else {
+  Info 'old Companion has the ID derived from the computer, as Desktop' 'skipped: a Companion since 0.0.18 has an ID of its own'
+  Check 'old Companion has an ID of its own' { $oldCId -and $oldCId -ne $oldId }
+}
 Check 'old Companion joins the server' { Joined $oldCId }
 Shot 'old-companion'
 
@@ -334,11 +343,12 @@ $product = Product-Code 'NeoDesk Companion'
 if ($product) { Start-Process msiexec.exe -ArgumentList @('/x', $product, '/qn', '/norestart') -Wait }
 
 # --- Desktop and the Companion on one computer (neodeskapp/neodesk#616) ---
-# The old apps derive the same ID from the machine, each with a key of its
-# own. The old Companion joins first, then the old Desktop, whose key the
-# server refuses. After the updates the Companion has an ID of its own and
-# its device moved there on the server, Desktop keeps the ID it had, both
-# join and the server refuses no key any more.
+# Desktop and a Companion before 0.0.18 derive the same ID from the machine,
+# each with a key of its own. The old Companion joins first, then the old
+# Desktop, whose key the server refuses. After the updates the Companion has
+# an ID of its own and its device moved there on the server, Desktop keeps
+# the ID it had, both join and the server refuses no key any more. A later
+# Companion keeps the ID of its own through the update.
 Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($env:SERVER_EXE)) -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
 Start-Sleep 3
 Start-Server 'both'
@@ -366,8 +376,14 @@ Set-Opt $oldDir 'api-server' 'http://127.0.0.1:21114'
 Start-Sleep 30
 $bothOldD = Get-Id $oldDir
 Info 'both apps: old Desktop ID' $bothOldD
-Check 'both apps: the old apps have the same ID (#616)' { $bothOldD -and $bothOldD -eq $bothOldC }
-Check 'both apps: the server refuses one of the old keys (#616)' { (Mismatches $bothOldD) -gt 0 } "$(Mismatches $bothOldD) refusals"
+if ($sharedId) {
+  Check 'both apps: the old apps have the same ID (#616)' { $bothOldD -and $bothOldD -eq $bothOldC }
+  Check 'both apps: the server refuses one of the old keys (#616)' { (Mismatches $bothOldD) -gt 0 } "$(Mismatches $bothOldD) refusals"
+} else {
+  Info 'both apps: one ID and a refused key (#616)' 'skipped: a Companion since 0.0.18 has an ID of its own'
+  Check 'both apps: the old apps have IDs of their own' { $bothOldD -and $bothOldC -and $bothOldD -ne $bothOldC }
+  Check 'both apps: the server refuses neither old key' { (Mismatches $bothOldD) -eq 0 -and (Mismatches $bothOldC) -eq 0 } "$(Mismatches $bothOldD) and $(Mismatches $bothOldC) refusals"
+}
 Info 'both apps: services before the updates' ((Get-CimInstance Win32_Service -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'NeoDesk*' } | ForEach-Object { "$($_.Name) $($_.State)" }) -join ' | ')
 
 Msi 'both apps: new Companion (update)' $newC.FullName 'both-new-companion.log' | Out-Null
@@ -381,6 +397,7 @@ $bothD = Get-Id $newDir
 Info 'both apps: IDs after the updates (Desktop / Companion)' "$bothD / $bothC"
 Check 'both apps: Desktop keeps its ID' { $bothD -and $bothD -eq $bothOldD }
 Check 'both apps: the Companion has an ID of its own' { $bothC -and $bothC -ne $bothD }
+if (-not $sharedId) { Check 'both apps: the Companion keeps its ID' { $bothC -eq $bothOldC } }
 $mark = (Get-Content $bothLog -ErrorAction SilentlyContinue).Count
 Check 'both apps: the Companion joins the server' { Joined $bothC }
 Check 'both apps: Desktop joins the server' { Joined $bothD }

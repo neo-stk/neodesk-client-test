@@ -24,11 +24,19 @@ main (test repo only). One part per job:
     win-portable   first sessions to a portable Desktop its person started
                    without elevation (neodeskapp/neodesk#1169): E2E_MODE
                    new is desktop_run's build, old the released Desktop of
-                   the fetch step; the Viewer in a browser, pictures and
+                   the fetch step, standard desktop_run's build started by
+                   a person without administrator rights, whose UAC prompt
+                   a separate administrator approves; the Viewer in a browser, pictures and
                    elements of the connection window during each session
     win-connect    the Companion's program .exe started without installing:
                    setup with an invite, the home under the note that it
                    isn't installed, then Install, which keeps its ID
+    linux-desktop  NeoDesk Desktop of desktop_run as it runs for a person
+                   on Linux: a signed-in desktop session (linux-desktop.sh),
+                   the service's own --server in it, its heartbeats, the
+                   server's unattended access rule, who may talk to its
+                   sockets, a terminal in the session and none at the
+                   login screen
     linux-pair     the Companion's Linux files put in place by hand, joined
                    without a token, approved from the console
     mac            quick support from the link's disk image
@@ -37,7 +45,10 @@ main (test repo only). One part per job:
     win-update     a generic Companion of COMPANION_TAG installed with its
                    MSI through the console's Silent install (E2E_MODE=msi)
                    or with its exe (exe), updated by the server to
-                   COMPANION_NEXT_TAG after the console imported it
+                   COMPANION_NEXT_TAG after the console imported it: its
+                   two firewall rules are there before and after. With
+                   msi-no-firewall and exe-no-firewall it is installed with
+                   FIREWALLRULES=0 and has none before and after
     mac-update-embedded
                    win-update-embedded on macOS: the console's build of the
                    profile for this Mac, from its tar.gz to /Applications,
@@ -45,7 +56,14 @@ main (test repo only). One part per job:
     mac-update     a generic Companion of COMPANION_TAG copied from its dmg to
                    /Applications, its background service installed with
                    --install-service as root, updated by the root service
-                   to COMPANION_NEXT_TAG after the console imported it
+                   to COMPANION_NEXT_TAG after the console imported it.
+                   E2E_MODE=faults first hands it an image that isn't the
+                   signed one and then ends the updated app until the update
+                   gives up: both times the old app has to run on, with no
+                   image mounted and nothing left. companion_run and
+                   companion_run_next can be runs of any client branch:
+                   neodesk-companion-release.yml --ref <branch>
+                   -f publish_release=false -f version=<x.y.z>
     win-update-embedded
                    an embedded Companion the console built at
                    COMPANION_TAG through GitHub Actions in E2E_CLIENT_REPO,
@@ -129,6 +147,17 @@ from pathlib import Path
 
 PART = os.environ["E2E_PART"]
 MODE = os.environ.get("E2E_MODE", "fresh")
+# The long parts also run in pieces, one job each, which together do what
+# mode fresh does: win-desktop and linux-desktop as base, rule and org,
+# win-wazuh and linux-wazuh as install and manage
+PIECES = ("base", "rule", "org") if PART in ("win-desktop", "linux-desktop") else ("install", "manage") if PART in ("win-wazuh", "linux-wazuh") else ()
+
+
+def piece(name):
+    """Whether this job runs the piece: its own, or every one."""
+    return MODE not in PIECES or MODE == name
+
+
 OUT = Path(os.environ["OUT"])
 HERE = Path(__file__).resolve().parent
 WORK = Path(os.environ.get("RUNNER_TEMP", "/tmp")) / "console-e2e"
@@ -714,12 +743,17 @@ def import_new_release(c):
     return portal
 
 
+# An invite hands out the Companion since server 4.1.0, and NeoDesk Desktop
+# to who asks for it; older servers have Desktop only and take the query too
+FOR_DESKTOP = "?app=desktop"
+
+
 def wait_for_releases(code_support, code_join):
     """A server that kept releases from before the restart serves them while
     it looks again; wait until the links name the test releases."""
     def fresh():
         _, support = fetch_json(f"{CONSOLE}/api/onboard/public/{code_support}")
-        _, join = fetch_json(f"{CONSOLE}/api/onboard/public/{code_join}")
+        _, join = fetch_json(f"{CONSOLE}/api/onboard/public/{code_join}{FOR_DESKTOP}")
         s = {d.get("version") for d in support.get("downloads", []) if d.get("os") == "windows"}
         j = {d.get("version") for d in join.get("downloads", [])}
         return s == {COMPANION_TAG.split("-v", 1)[1]} and j == {DESKTOP_TAG.split("-v", 1)[1]}
@@ -753,8 +787,8 @@ def support_page(code, label, systems=None):
 
 
 def invite_page(code, label, system, arch, fmt):
-    """a: the invite's page and its package for this system."""
-    status, page = fetch_json(f"{CONSOLE}/api/onboard/public/{code}")
+    """a: the invite's page for NeoDesk Desktop and its package for this system."""
+    status, page = fetch_json(f"{CONSOLE}/api/onboard/public/{code}{FOR_DESKTOP}")
     check(f"a: {label}'s page answers as an invite", status == 200 and page.get("kind") == "join", f"HTTP {status} {page.get('kind')} {page.get('release_error', '')}")
     info(f"a: {label} offers", [f"{d.get('os')}/{d.get('arch')}/{d.get('format')} {d.get('version')}" for d in page.get("downloads", [])])
     for d in page.get("downloads", []):
@@ -1012,6 +1046,8 @@ def server_log_text():
 
 def audit_lines():
     """The device audit file's lines as JSON objects; a line that isn't JSON comes back as None."""
+    if not WINDOWS:
+        return audit_lines_linux()
     try:
         text = AUDIT_FILE.read_text("utf-8")
     except OSError:
@@ -1139,6 +1175,10 @@ def device_audit_windows(folder, device_id):
           bool(restarted) and "client.service.stopped" in kinds
           and kinds.index("client.service.stopped") < kinds.index("client.service.started"), kinds)
 
+    # The start line comes from the service, before it starts the --server
+    # that takes options: an option sent now reaches nobody
+    # (neodeskapp/neodesk#1048, #1172)
+    check("w: the restarted service's --server listens for options", bool(wait_for(main_pipe_up, 60, 0.5)))
     info("w: neodesk.exe --option nd-audit-file N", cli(folder, "--option", "nd-audit-file", "N"))
     def switched_off():
         lines = audit_lines()
@@ -1197,6 +1237,12 @@ def cli(folder, *args, timeout=60):
     return lines[-1] if lines else ""
 
 
+def main_pipe_up():
+    """Whether NeoDesk Desktop's --server listens on its main pipe, which
+    takes the command line's --option."""
+    return any(name.lower().endswith("neodesk\\query") for name in os.listdir(r"\\.\pipe"))
+
+
 def ui(action, title, name="", text="", index=0, x=None, y=None):
     cmd = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(HERE / "ui.ps1"), "-Action", action, "-Title", title]
     if name:
@@ -1253,6 +1299,9 @@ def win_desktop(c, invite, label):
     check("a: the setup file installs NeoDesk Desktop with its service",
           bool(wait_for(lambda: service("NeoDesk Desktop") == "Running", 90, 3)) and (folder / "neodesk.exe").exists(),
           f"service {service('NeoDesk Desktop')}")
+    if REAL:
+        # GitHub itself is in reach there: the release would update itself
+        cli(folder, "--option", "allow-auto-update", "N")
     time.sleep(8)
     device_id = cli(folder, "--get-id")
     info("a: this computer's ID", device_id)
@@ -1280,53 +1329,54 @@ def win_desktop(c, invite, label):
     shot(f"{label.replace(' ', '-')}-desktop-joined")
     ui_dump("NeoDesk Desktop", "ui-desktop-joined.txt")
 
-    with section("f: a session from NeoDesk Desktop"):
-        password = f"Nd-e2e-{random.randrange(10**6, 10**7)}"
-        info("f: neodesk.exe --password", cli(folder, "--password", password))
-        _, before = c.json("GET", f"/api/devices/{device_id}/connection-sessions")
-        mark = (OUT / "server-new.log").stat().st_size if (OUT / "server-new.log").exists() else 0
-        viewer = subprocess.Popen([str(folder / "neodesk.exe"), "--connect", device_id, "--password", password])
-        cm = wait_for(lambda: [p for p in processes() if "--cm" in p], 60, 3)
-        time.sleep(12)
-        titles = windows()
-        info("f: windows during the session", titles)
-        info("f: processes during the session", processes())
-        shot("desktop-session")
-        _, live = c.json("GET", "/api/remote/sessions")
-        _, after = c.json("GET", f"/api/devices/{device_id}/connection-sessions")
-        info("f: the console's remote sessions during the session", live)
-        info("f: the device's connection sessions before", json.dumps(before)[:300])
-        info("f: the device's connection sessions after", json.dumps(after)[:700])
-        log = (OUT / "server-new.log").read_bytes()[mark:].decode("utf-8", "replace")
-        lines = [line for line in log.splitlines() if device_id in line or "relay" in line.lower() or "punch" in line.lower()]
-        info("f: server log during the session", lines[-12:])
-        check("f: NeoDesk Desktop --connect opens a session: the computer shows its connection window", bool(cm), cm)
-        check("f: the remote window of NeoDesk Desktop is open", any(device_id in t for t in titles), titles)
-        check("f: the server recorded the session for the device", json.dumps(after) != json.dumps(before), json.dumps(after)[:300])
-        remote_title = next((t.split(":", 1)[1] for t in titles if device_id in t), "")
-        texts = ui_dump(remote_title, "ui-desktop-session.txt") if remote_title else []
-        check("f: the remote window shows no connection error", bool(cm) and not any("error" in t.lower() or "failed" in t.lower() for t in texts), texts[:8])
-        kill_tree(viewer.pid)
-        for line in processes():
-            if "--connect" in line or "--cm" in line:
-                kill_tree(line.split("/", 1)[0])
-        time.sleep(5)
+    if piece("base"):
+        with section("f: a session from NeoDesk Desktop"):
+            password = f"Nd-e2e-{random.randrange(10**6, 10**7)}"
+            info("f: neodesk.exe --password", cli(folder, "--password", password))
+            _, before = c.json("GET", f"/api/devices/{device_id}/connection-sessions")
+            mark = (OUT / "server-new.log").stat().st_size if (OUT / "server-new.log").exists() else 0
+            viewer = subprocess.Popen([str(folder / "neodesk.exe"), "--connect", device_id, "--password", password])
+            cm = wait_for(lambda: [p for p in processes() if "--cm" in p], 60, 3)
+            time.sleep(12)
+            titles = windows()
+            info("f: windows during the session", titles)
+            info("f: processes during the session", processes())
+            shot("desktop-session")
+            _, live = c.json("GET", "/api/remote/sessions")
+            _, after = c.json("GET", f"/api/devices/{device_id}/connection-sessions")
+            info("f: the console's remote sessions during the session", live)
+            info("f: the device's connection sessions before", json.dumps(before)[:300])
+            info("f: the device's connection sessions after", json.dumps(after)[:700])
+            log = (OUT / "server-new.log").read_bytes()[mark:].decode("utf-8", "replace")
+            lines = [line for line in log.splitlines() if device_id in line or "relay" in line.lower() or "punch" in line.lower()]
+            info("f: server log during the session", lines[-12:])
+            check("f: NeoDesk Desktop --connect opens a session: the computer shows its connection window", bool(cm), cm)
+            check("f: the remote window of NeoDesk Desktop is open", any(device_id in t for t in titles), titles)
+            check("f: the server recorded the session for the device", json.dumps(after) != json.dumps(before), json.dumps(after)[:300])
+            remote_title = next((t.split(":", 1)[1] for t in titles if device_id in t), "")
+            texts = ui_dump(remote_title, "ui-desktop-session.txt") if remote_title else []
+            check("f: the remote window shows no connection error", bool(cm) and not any("error" in t.lower() or "failed" in t.lower() for t in texts), texts[:8])
+            kill_tree(viewer.pid)
+            for line in processes():
+                if "--connect" in line or "--cm" in line:
+                    kill_tree(line.split("/", 1)[0])
+            time.sleep(5)
 
-    with section("f: a session from the Viewer"):
-        password = f"Nd-e2e-{random.randrange(10**6, 10**7)}"
-        cli(folder, "--password", password)
-        _, before = c.json("GET", f"/api/devices/{device_id}/connection-sessions")
-        report = viewer_session(device_id, password, "viewer-desktop")
-        _, after = c.json("GET", f"/api/devices/{device_id}/connection-sessions")
-        check("f: /remote loads", report.get("loaded"))
-        check("f: the Viewer signs in", report.get("signed_in"))
-        check("f: the Viewer asks for the device password", report.get("password_asked"))
-        check("f: the Viewer shows the computer's screen", report.get("frame"), report.get("notes", [])[-3:])
-        info("f: the device's connection sessions after the Viewer", json.dumps(after)[:700])
-        check("f: the server recorded the Viewer's session for the device", "panel-web-remote" in json.dumps(after) and json.dumps(after) != json.dumps(before))
-        shot("viewer-desktop-target")
+        with section("f: a session from the Viewer"):
+            password = f"Nd-e2e-{random.randrange(10**6, 10**7)}"
+            cli(folder, "--password", password)
+            _, before = c.json("GET", f"/api/devices/{device_id}/connection-sessions")
+            report = viewer_session(device_id, password, "viewer-desktop")
+            _, after = c.json("GET", f"/api/devices/{device_id}/connection-sessions")
+            check("f: /remote loads", report.get("loaded"))
+            check("f: the Viewer signs in", report.get("signed_in"))
+            check("f: the Viewer asks for the device password", report.get("password_asked"))
+            check("f: the Viewer shows the computer's screen", report.get("frame"), report.get("notes", [])[-3:])
+            info("f: the device's connection sessions after the Viewer", json.dumps(after)[:700])
+            check("f: the server recorded the Viewer's session for the device", "panel-web-remote" in json.dumps(after) and json.dumps(after) != json.dumps(before))
+            shot("viewer-desktop-target")
 
-    if KX:
+    if KX and piece("base"):
         with section("k: key exchange versions with the old release on the computer"):
             kx_old_device(c, folder, device_id)
 
@@ -1340,6 +1390,8 @@ def win_desktop(c, invite, label):
             back = wait_for(lambda: (peer(device_id) or {}).get("live_online") is True, 120, 3)
             check("g: online again with the build of desktop_run", bool(back), short(peer(device_id), ("id", "live_online", "version", "last_online")))
             time.sleep(20)
+        if not piece("base"):
+            raise Skip()
         info("g: neodesk.exe --option stop-service Y", cli(folder, "--option", "stop-service", "Y"))
         paused = wait_for(lambda: (peer(device_id) or {}).get("paused") is True and peer(device_id), 90, 3)
         check("g: paused, the server says paused and not online", bool(paused) and paused.get("live_online") is False,
@@ -1358,7 +1410,7 @@ def win_desktop(c, invite, label):
 
     # The build under test has the device audit file (neodeskapp/neodesk-client#270):
     # one without it fails here, it isn't skipped
-    if setups:
+    if setups and piece("base"):
         with section("w: the device audit file of the build under test"):
             knows_audit = any(b"nd-audit-file" in f.read_bytes() for f in [folder / "neodesk.exe", *folder.glob("*.dll")])
             if knows_audit:
@@ -1368,10 +1420,14 @@ def win_desktop(c, invite, label):
             else:
                 info("w: the build under test has no device audit file; not required")
 
+    if setups and piece("base"):
+        with section("o: the organization's update policy (neodeskapp/neodesk-client-test#15)"):
+            update_policy(device_id, folder)
+
     # The build under test refuses its permanent password when the server
     # switches unattended access off (neodeskapp/neodesk#1017); a build
     # without it fails here, it isn't skipped
-    if setups and (folder / "neodesk.exe").exists():
+    if setups and (folder / "neodesk.exe").exists() and (piece("rule") or piece("org")):
         with section("v: unattended access off in the server's policy (neodeskapp/neodesk#1017)"):
             knows_ua = any(b"nd-unattended-access" in f.read_bytes() for f in [folder / "neodesk.exe", *folder.glob("*.dll")])
             if check("v: the build under test knows the server's unattended access", knows_ua):
@@ -1379,7 +1435,7 @@ def win_desktop(c, invite, label):
                 time.sleep(10)
                 unattended_policy(c, device_id, lambda p: info("v: neodesk.exe --password", cli(folder, "--password", p)), folder)
 
-    if KX:
+    if KX and piece("base"):
         with section("k: key exchange versions with the new build on the computer"):
             time.sleep(15)
             kx_new_device(c, folder, device_id)
@@ -1392,7 +1448,10 @@ UA_REFUSED = "The permanent password was not tried: the server switched unattend
 
 
 def ua_log_text():
-    """The computer's own log (the Windows service's)."""
+    """The computer's own log (the Windows service's; on Linux the
+    person's --server's)."""
+    if not WINDOWS:
+        return sh(f"sudo sh -c 'cat \"/home/{LINUX_PERSON}/.local/share/logs/NeoDesk Desktop/server/\"*.log' 2>/dev/null")[1]
     return server_log_text()
 
 
@@ -1563,18 +1622,23 @@ def ua_device_token(device_id):
     """The device token NeoDesk Desktop keeps for its server (a LocalConfig
     option in a _local.toml of the service's profiles), for the device's
     own requests; "" when none is found. Never logged: the logs are public."""
-    roots = [Path(os.environ.get("APPDATA", "")), Path(os.environ.get("ProgramData", r"C:\ProgramData")),
-             Path(r"C:\Windows\ServiceProfiles\LocalService\AppData\Roaming"),
-             Path(r"C:\Windows\System32\config\systemprofile\AppData\Roaming")]
-    for root in roots:
-        for file in sorted(root.glob("NeoDesk*/config/*_local.toml")) if root.is_dir() else []:
-            try:
-                text = file.read_text(encoding="utf-8", errors="replace")
-            except OSError:
-                continue
-            values = dict(re.findall(r"""^\s*['"]?(neodesk-device-token(?:-id)?)['"]?\s*=\s*['"]([^'"]*)['"]""", text, re.M))
-            if values.get("neodesk-device-token") and values.get("neodesk-device-token-id", device_id) == device_id:
-                return values["neodesk-device-token"]
+    def stored():
+        if not WINDOWS:
+            yield sh(f"sudo sh -c 'cat /home/{LINUX_PERSON}/.config/neodesk*/*_local.toml' 2>/dev/null")[1]
+            return
+        roots = [Path(os.environ.get("APPDATA", "")), Path(os.environ.get("ProgramData", r"C:\ProgramData")),
+                 Path(r"C:\Windows\ServiceProfiles\LocalService\AppData\Roaming"),
+                 Path(r"C:\Windows\System32\config\systemprofile\AppData\Roaming")]
+        for root in roots:
+            for file in sorted(root.glob("NeoDesk*/config/*_local.toml")) if root.is_dir() else []:
+                try:
+                    yield file.read_text(encoding="utf-8", errors="replace")
+                except OSError:
+                    continue
+    for text in stored():
+        values = dict(re.findall(r"""^\s*['"]?(neodesk-device-token(?:-id)?)['"]?\s*=\s*['"]([^'"]*)['"]""", text, re.M))
+        if values.get("neodesk-device-token") and values.get("neodesk-device-token-id", device_id) == device_id:
+            return values["neodesk-device-token"]
     return ""
 
 
@@ -1584,7 +1648,8 @@ def ua_own_password_report(device_id, password):
     clients send) makes an access-policy row with unattended access off, but
     no administrator saved it: the server says nothing, and the permanent
     password still lets the Viewer in."""
-    token = ua_device_token(device_id)
+    # The app stores it with the first answer after the approval
+    token = wait_for(lambda: ua_device_token(device_id), 120, 3)
     if not check("v: the harness finds the device's token for its own password report", bool(token)):
         return
     status, answer = fetch_json(API + "/api/devices/self/access-policy", method="POST",
@@ -1599,6 +1664,68 @@ def ua_own_password_report(device_id, password):
     lines = [l for l in ua_log_text()[mark:].splitlines() if "unattended access for this device" in l]
     check("v: own password report only: the computer takes no decision from it", not lines, lines[-3:])
     ua_viewer(device_id, password, "own password report only", gets_in=True)
+
+
+ORG_OF = {}
+
+
+def device_org(prefix, device_id):
+    """The organization the device is in, made and joined on first use."""
+    if device_id in ORG_OF:
+        return ORG_OF[device_id]
+    status, org = api_json("POST", "/api/org", {"name": "E2E policies", "slug": f"e2e-policies-{random.randrange(10**6)}"})
+    org_id = (org or {}).get("id") or (org or {}).get("ID")
+    check(f"{prefix}: an organization for the device", status == 201 and bool(org_id), f"HTTP {status} {json.dumps(org)[:200]}")
+    if not org_id:
+        return None
+    status, answer = api_json("POST", f"/api/org/{org_id}/devices", {"device_id": device_id})
+    if not check(f"{prefix}: the device joins the organization", status in (200, 201), f"HTTP {status} {json.dumps(answer)[:200]}"):
+        return None
+    ORG_OF[device_id] = org_id
+    return org_id
+
+
+UPDATE_OPTIONS = ("allow-auto-update", "update-channel")
+SERVER_MANAGED = "nd-server-managed"
+
+
+def update_policy(device_id, folder):
+    """o: the organization's update policy on the installed app
+    (neodeskapp/neodesk#378, #379, neodesk-client-test#15): it sets
+    automatic installs and the channel and marks both as the server's, the
+    device can't change them meanwhile, and gets its own values back when
+    the policy drops them."""
+    org_id = device_org("o", device_id)
+    if not org_id:
+        return
+    own = {"allow-auto-update": "Y", "update-channel": "stable"}
+    for key, value in own.items():
+        cli(folder, "--option", key, value)
+
+    def now():
+        return {key: cli(folder, "--option", key) for key in (*UPDATE_OPTIONS, SERVER_MANAGED)}
+
+    def policy(value):
+        status, answer = api_json("PUT", f"/api/org/{org_id}/policy/update", value)
+        check(f"o: the organization's update policy {json.dumps(value)}", status == 200, f"HTTP {status} {json.dumps(answer)[:200]}")
+
+    before = now()
+    check("o: before the policy the device has its own values, none managed", before == {**own, SERVER_MANAGED: ""}, before)
+    policy({"auto_update": False, "channel": "beta"})
+    try:
+        taken = lambda: (v := now()) and v["allow-auto-update"] == "N" and v["update-channel"] == "beta"  # noqa: E731
+        wait_for(taken, 300, 5)
+        got = now()
+        check("o: the app takes automatic installs off and the channel Beta from the policy", taken(), got)
+        check("o: the app marks both as managed", set(got[SERVER_MANAGED].split(",")) >= set(UPDATE_OPTIONS), got[SERVER_MANAGED])
+        said = [cli(folder, "--option", key, value) for key, value in own.items()]
+        time.sleep(3)
+        kept = now()
+        check("o: the device can't change a managed setting", kept == got, f"{kept} {said}")
+    finally:
+        policy({})
+    back = wait_for(lambda: now() == before, 300, 5)
+    check("o: with the policy dropped the device has its own values back, none managed", bool(back), now())
 
 
 def unattended_policy(c, device_id, set_password, folder=None):
@@ -1616,27 +1743,26 @@ def unattended_policy(c, device_id, set_password, folder=None):
         check(f"v: the access rule's unattended access {'on' if on else 'off'}", status == 200, f"HTTP {status} {json.dumps(answer)[:200]}")
 
     try:
-        ua_own_password_report(device_id, password)
-        mark = len(ua_log_text())
-        rule(False)
-        if ua_wait_noted("off", mark):
-            ua_viewer(device_id, password, "access rule off", gets_in=False)
-            if folder:
-                ua_app_accept(folder, device_id, password, "access rule off")
-        mark = len(ua_log_text())
-        rule(True)
-        if ua_wait_noted("on", mark):
-            ua_viewer(device_id, password, "access rule on", gets_in=True)
-            if folder:
-                ua_open_session_ends(folder, device_id, password, rule)
+        if piece("rule"):
+            ua_own_password_report(device_id, password)
+            mark = len(ua_log_text())
+            rule(False)
+            if ua_wait_noted("off", mark):
+                ua_viewer(device_id, password, "access rule off", gets_in=False)
+                if folder:
+                    ua_app_accept(folder, device_id, password, "access rule off")
+            mark = len(ua_log_text())
+            rule(True)
+            if ua_wait_noted("on", mark):
+                ua_viewer(device_id, password, "access rule on", gets_in=True)
+                if folder:
+                    ua_open_session_ends(folder, device_id, password, rule)
+        if not piece("org"):
+            return
 
-        status, org = api_json("POST", "/api/org", {"name": "E2E unattended", "slug": f"e2e-unattended-{random.randrange(10**6)}"})
-        org_id = (org or {}).get("id") or (org or {}).get("ID")
-        check("v: an organization for the device", status == 201 and bool(org_id), f"HTTP {status} {json.dumps(org)[:200]}")
+        org_id = device_org("v", device_id)
         if not org_id:
             return
-        status, answer = api_json("POST", f"/api/org/{org_id}/devices", {"device_id": device_id})
-        check("v: the device joins the organization", status in (200, 201), f"HTTP {status} {json.dumps(answer)[:200]}")
 
         def mode(value):
             status, answer = api_json("PUT", f"/api/org/{org_id}/policy/connection", {"mode": value})
@@ -2022,8 +2148,9 @@ def win_quick_support(c, support, label):
     time.sleep(3)
 
 
-def win_silent_install(c):
-    """e: the zip of the Silent install tab, run as it is."""
+def win_silent_install(c, properties=""):
+    """e: the zip of the Silent install tab, run as it is, or with
+    `properties` added to its msiexec line by the admin."""
     status, made = c.json("POST", "/api/panel/tokens", {"name": "e2e silent install"})
     token = made.get("token") or (made.get("data") or {}).get("token") or ""
     check("e: the console makes a device token for the install", status in (200, 201) and bool(token), f"HTTP {status} fields {sorted(made)} {sorted((made.get('data') or {}))}")
@@ -2044,6 +2171,10 @@ def win_silent_install(c):
     folder = WORK / "silent"
     folder.mkdir(exist_ok=True)
     archive.extractall(folder)
+    if properties:
+        edited, lines = re.subn(r"(?m)^(msiexec [^\r\n]*)", lambda m: f"{m[1]} {properties}", script)
+        check(f"e: install.cmd takes {properties}", lines == 1)
+        (folder / "install.cmd").write_bytes(edited.encode("utf-8"))
     t0 = time.monotonic()
     exit_code, out = run(["cmd", "/c", "install.cmd"], 600, cwd=folder)
     to_installed = time.monotonic() - t0
@@ -2685,11 +2816,15 @@ def linux_disk_and_usage_rules(c, device_id):
 
     with section("k: disk space per user (file system quotas)"):
         sh("sudo truncate -s 3G /var/tmp/rbq.img && sudo mkfs.ext4 -q -F -O quota -E quotatype=usrquota /var/tmp/rbq.img && "
-           "sudo mkdir -p /home2 && sudo mount -o loop /var/tmp/rbq.img /home2 && sudo useradd -m -d /home2/rbq rbq")
+           "sudo mkdir -p /home2 /var/tmp/rbskel && sudo mount -o loop /var/tmp/rbq.img /home2 && "
+           # An empty home: the runner image's /etc/skel holds its tools, more
+           # than the limit below (neodeskapp/neodesk#1171)
+           "sudo useradd -m -k /var/tmp/rbskel -d /home2/rbq rbq")
+        info("k: the test user's home", sh("sudo du -sh /home2/rbq /etc/skel")[1].split())
         fits = lambda: sh("sudo -u rbq fallocate -l 1500M /home2/rbq/big; r=$?; sudo rm -f /home2/rbq/big; exit $r")  # noqa: E731
         check("k: 1.5 GB fit into the test user's home before the rule", fits()[0] == 0)
         rc_rules(c, "k", {"quotas": {"disk_quota_bytes": 1_000_000_000}}, restart)
-        report = rc_report(c, "k", device_id, "quotas", ("compliant", "partial"), contains="1 GB for")
+        report = rc_report(c, "k", device_id, "quotas", ("compliant", "partial"), contains="1 GB for 1 user ")
         info("k: the usage limits report", report)
         code, out = fits()
         check("k: 1.5 GB don't fit any more (Disk quota exceeded)", code != 0 and "quota" in out.lower(), out.strip()[-200:])
@@ -2929,6 +3064,9 @@ def win_program(c, portal):
 
 
 PORTABLE_PERSON = "ndperson"
+# The administrator who approves the prompt of a person without
+# administrator rights (E2E_MODE=standard)
+PORTABLE_ADMIN = "ndadmin"
 
 
 def person_ps(script, timeout=120):
@@ -2959,12 +3097,29 @@ def person_log_lines(pattern):
 
 
 def portable_admission(lines, mode, helper):
-    expected = (r"Portable service ipc peer runs as LocalSystem by its pipe token" if mode == "new" else
+    expected = (r"Portable service ipc peer runs as LocalSystem by its pipe token" if mode in ("new", "standard") else
                 r"Portable service ipc peer identity unavailable.*continue with ACL\+token-gated flow")
     if any("Rejected" in line for line in lines):
         return False
     return any(re.search(expected, line) and f"peer_pid=Some({helper})" in line and "Got portable service ipc connection" in following
                for line, following in zip(lines, lines[1:]))
+
+
+def portable_approve():
+    """The prompt a person without administrator rights gets after Elevate,
+    approved with a separate administrator's account on the secure desktop
+    (windows-uac-approve.ps1), nothing of it in the log or a picture."""
+    session = "(Get-Process -Id $PID).SessionId"
+    up = lambda: ps(f"(Get-Process consent -ErrorAction SilentlyContinue | Where-Object SessionId -eq {session}).Id")  # noqa: E731
+    asked = wait_for(up, 30, 1)
+    if not check("p: Elevate asks for an administrator on the secure desktop", bool(asked and asked.isdigit()), asked):
+        return
+    check("p: no helper runs while the prompt is up", not any("--run-as-system" in line for line in processes()))
+    time.sleep(4)
+    code, out = run(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(HERE / "windows-uac-approve.ps1"),
+                     "-User", PORTABLE_ADMIN], 180)
+    out = out.replace(os.environ["ND_ADMIN_PW"], "<password>")
+    check("p: the separate administrator approves the prompt", code == 0, out.strip()[-400:])
 
 
 def portable_prompt(hold):
@@ -2994,8 +3149,9 @@ def portable_prompt(hold):
             words, _ = read(str(picture))
             text = re.sub("[^a-z]", "", "".join(word[1] for word in words or []).lower())
             if "notepad" in text and ("useraccountcontrol" in text or "doyouwanttoallowthisapp" in text):
-                shutil.copyfile(picture, OUT / "viewer-uac.png")
-                check("p: the Viewer sees the UAC prompt", True, "User Account Control: Notepad (viewer-uac.png)")
+                if MODE != "standard":  # there the prompt is a sign-in form
+                    shutil.copyfile(picture, OUT / "viewer-uac.png")
+                check("p: the Viewer sees the UAC prompt", True, "User Account Control: Notepad")
                 return
         check("p: the Viewer sees the UAC prompt", False, "no prompt text in the Viewer's session")
     finally:
@@ -3013,9 +3169,13 @@ def win_portable_sessions(c):
     capture helper runs as SYSTEM and the launcher, which can't open the
     helper's process, has to take it by its pipe token. The Viewer must see
     Notepad's UAC prompt. Mode new checks the pipe token; control checks the
-    earlier path in desktop_run, old in old_desktop (neodeskapp/neodesk#1170)."""
-    if not check("p: known portable mode", MODE in ("new", "control", "old"), MODE):
+    earlier path in desktop_run, old in old_desktop (neodeskapp/neodesk#1170).
+    In mode standard the person has no administrator rights: after Elevate a
+    separate administrator approves the prompt, and the rest is as in new
+    (neodeskapp/neodesk#1176)."""
+    if not check("p: known portable mode", MODE in ("new", "standard", "control", "old"), MODE):
         return
+    standard = MODE == "standard"
     folder = Path("portable-old" if MODE == "old" else "portable-new")
     exe = next(iter(sorted(folder.rglob("neodesk-*x86_64.exe"))), None)
     check(f"p: the {MODE} portable program is there", exe is not None, sorted(str(x) for x in folder.rglob("*"))[:10])
@@ -3023,13 +3183,17 @@ def win_portable_sessions(c):
         return
     info("p: program", exe.name)
     # The person: an administrator of this computer whose programs run
-    # without elevation
+    # without elevation, or in mode standard a user without the rights
     os.environ["ND_PERSON_PW"] = "Nd-" + uuid.uuid4().hex[:16] + "!a1"
+    os.environ["ND_ADMIN_PW"] = "Nd-" + uuid.uuid4().hex[:16] + "!b2"
+    group, administrator = ("Users", PORTABLE_ADMIN) if standard else ("Administrators", PORTABLE_PERSON)
     made = ps("Set-Service seclogon -StartupType Manual; Start-Service seclogon; "
               f"New-LocalUser -Name {PORTABLE_PERSON} -Password (ConvertTo-SecureString $env:ND_PERSON_PW -AsPlainText -Force) -PasswordNeverExpires | Out-Null; "
-              f"Add-LocalGroupMember -Group Administrators -Member {PORTABLE_PERSON}; "
-              f"(Get-LocalGroupMember Administrators | Where-Object Name -like '*{PORTABLE_PERSON}').Name", 120)
-    check("p: the person's account belongs to Administrators", made.endswith(PORTABLE_PERSON), made)
+              f"Add-LocalGroupMember -Group {group} -Member {PORTABLE_PERSON}; "
+              + (f"New-LocalUser -Name {PORTABLE_ADMIN} -Password (ConvertTo-SecureString $env:ND_ADMIN_PW -AsPlainText -Force) -PasswordNeverExpires | Out-Null; "
+                 f"Add-LocalGroupMember -Group Administrators -Member {PORTABLE_ADMIN}; " if standard else "")
+              + "(Get-LocalGroupMember Administrators).Name -replace '^.*\\\\'", 120).split()
+    check(f"p: the person's account belongs to {group}", administrator in made and (PORTABLE_PERSON in made) != standard, made)
     policy = ps(r"$policy = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'; "
                 '"EnableLUA=$($policy.EnableLUA) PromptOnSecureDesktop=$($policy.PromptOnSecureDesktop) ConsentPromptBehaviorUser=$($policy.ConsentPromptBehaviorUser)"')
     check("p: UAC is on", "EnableLUA=1" in policy, policy)
@@ -3106,6 +3270,8 @@ def win_portable_sessions(c):
             cm_title = next((title.split(":", 1)[1] for title in titles if "neodesk-web" in title.lower()), "")
             code, result = ui("click", cm_title, "Elevate") if cm_title else (1, titles)
             check(f"p: {label}: click Elevate in {cm_title!r}", code == 0, result)
+            if standard:
+                portable_approve()
             helper = wait_for(lambda: ps("Get-CimInstance Win32_Process -Filter \"Name like 'neodesk%'\" | "
                                         "Where-Object CommandLine -like '*--run-as-system*' | ForEach-Object { "
                                         "if ((Invoke-CimMethod -InputObject $_ -MethodName GetOwnerSid).Sid -eq 'S-1-5-18') { $_.ProcessId } }"), 35, 2)
@@ -3159,8 +3325,9 @@ def linux_invite(c, invite, label):
     code = invite["code"]
     page, name, body = invite_page(code, label, "linux", "x64", "deb")
     command = page.get("install_command", "")
-    check("a: the invite's page gives the install command", command == f"curl -fsSL '{CONSOLE}/join/{code}/install.sh' | sudo sh", command)
-    status, _, script = fetch(f"{CONSOLE}/join/{code}/install.sh")
+    script_url = f"{CONSOLE}/join/{code}/install.sh" + (FOR_DESKTOP if page.get("app") else "")
+    check("a: the invite's page gives the install command", command == f"curl -fsSL '{script_url}' | sudo sh", command)
+    status, _, script = fetch(script_url)
     (OUT / "install.sh").write_bytes(script)
     code_limit_pause()
     # The runner's sudo keeps the caller's environment (its home and config
@@ -3257,6 +3424,142 @@ def linux_app(*args, timeout=60):
     _, out = run(ROOT_ENV + [LINUX_APP, *args], timeout)
     lines = [line.strip() for line in out.splitlines() if line.strip()]
     return lines[-1] if lines else ""
+
+
+LINUX_PERSON = "ndperson"
+
+
+def desktop_session(action):
+    code, out = run(["bash", str(HERE / "linux-desktop.sh"), action, LINUX_PERSON], 600)
+    return code == 0, out.strip()[-600:]
+
+
+def linux_servers():
+    """The --server processes with their accounts."""
+    return [line.strip() for line in sh("ps -eo user:20,args | grep -- '--server' | grep '/usr/share/neodesk/neodesk' | grep -v 'sudo \\|grep '")[1].splitlines()]
+
+
+def linux_sockets():
+    """s: who gets into Desktop's sockets (neodeskapp/neodesk#1143): root
+    may read the person's settings, which shows that the question is
+    understood; another program of the person and another account may not,
+    and nobody but the app gets into the root service's."""
+    uid = sh(f"id -u {LINUX_PERSON}")[1].strip()
+    folder = Path("/tmp/ndprobe")
+    folder.mkdir(exist_ok=True)
+    shutil.copy(HERE / "ipc_probe.py", folder)
+    sh(f"chmod -R a+rX {folder}")
+
+    def probe(account, path):
+        return sh(f"sudo -u {account} /usr/bin/python3 {folder}/ipc_probe.py {path} 2>/dev/null")[1].strip()
+
+    main = f"/tmp/neodesk-{uid}/ipc"
+    service = [f"/tmp/neodesk-service/ipc{name}" for name in ("_service", "_service_audit", "_uinput_keyboard", "_uinput_mouse", "_uinput_control")]
+    cases = [("root", main, "answered"), (LINUX_PERSON, main, "refused"), ("nobody", main, "denied")]
+    cases += [(account, path, "refused") for path in service for account in (LINUX_PERSON, "nobody")]
+    for account, path, want in cases:
+        got = probe(account, path)
+        check(f"s: another program as {account} at {path} is {want}", got == want, got)
+    shutil.rmtree(folder)
+    info("s: what the app logged", [line[-260:] for line in sh(
+        f"sudo grep -rhE 'Rejected ' '/home/{LINUX_PERSON}/.local/share/logs' /root/.local/share/logs 2>/dev/null")[1].splitlines()][-8:])
+    check("s: the app itself still reads its settings", linux_app("--option", "key") == server_key())
+
+
+TERMINAL_REFUSED = "Remote terminal access requires an active desktop session"
+
+
+def linux_shells():
+    """The shells the --server opened for terminal sessions: its own
+    children on a terminal, as account and command."""
+    pids = [pid for pid in sh("pgrep -f '^/usr/share/neodesk/neodesk --server'")[1].split() if pid.isdigit()]
+    out = sh(f"ps -o user:20=,tty=,args= --ppid {','.join(pids)}")[1] if pids else ""
+    return [line.strip() for line in out.splitlines() if " pts/" in line]
+
+
+def linux_terminal_refusals():
+    """How often a --server turned a terminal down for want of a desktop
+    session, by the logs of the person's and the login screen's."""
+    return int(sh("sudo sh -c 'cat /home/*/.local/share/logs/*/server/*.log /var/lib/lightdm/.local/share/logs/*/server/*.log 2>/dev/null' "
+                  f"| grep -c 'Terminal session-user authorization failed.*{TERMINAL_REFUSED}'")[1].strip().splitlines()[-1] or 0)
+
+
+def linux_terminal(device_id, password, test):
+    """A terminal from NeoDesk Desktop's --terminal to this computer, from
+    the person's session; what test() gives once it holds, before the
+    caller goes away. (The Viewer asks without a password first, and
+    Desktop then waits for the person's Allow.)"""
+    caller = subprocess.Popen(["sudo", "-u", LINUX_PERSON, "env", "DISPLAY=:0", f"XAUTHORITY=/home/{LINUX_PERSON}/.Xauthority", f"HOME=/home/{LINUX_PERSON}",
+                               "/usr/share/neodesk/neodesk", "--terminal", device_id, "--password", password],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        return wait_for(test, 60, 1)
+    finally:
+        sh("sudo pkill -f '^/usr/share/neodesk/neodesk --terminal'; true")
+        caller.wait(30)
+
+
+def linux_desktop(c):
+    """x: NeoDesk Desktop as it runs for a signed-in person on Linux
+    (neodeskapp/neodesk#1043, #1143)."""
+    deb = next(iter(sorted(p for p in Path(os.environ.get("RUN_DESKTOP", "run-desktop")).rglob("neodesk-*.deb") if p.is_file())), None)
+    if not check("x: the Desktop build's deb is there", bool(deb), deb):
+        return
+    up, out = desktop_session("up")
+    if not check("x: a person is signed in to a desktop on seat0", up, out):
+        return
+    info("x: the session's setup said", out)
+    code, out = sh(f"sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq '{deb}'", 900)
+    check("x: NeoDesk Desktop installs with its service", code == 0 and sh("systemctl is-active neodesk")[1].strip() == "active", out.strip()[-300:])
+    servers = wait_for(lambda: [line for line in linux_servers() if line.startswith(LINUX_PERSON)], 60, 2)
+    check("x: the service starts --server for the person", bool(servers) and "--logind-session" not in "".join(servers or []), linux_servers())
+    device_id = wait_for(lambda: re.fullmatch(r"\d{6,}", linux_app("--get-id")) and linux_app("--get-id"), 60, 2) or ""
+    if not check("x: Desktop has an ID", bool(device_id), device_id):
+        return
+    set_server_by_cli(lambda option, value: linux_app("--option", option, value))
+    approve_if_waiting(c, "x", device_id)
+    # The version reaches the server with the sealed heartbeats and what
+    # follows them, not with the signal server's registration
+    version = sh("dpkg-query -W -f '${Version}' neodesk")[1].split("~")[0].split("-")[0]
+    beats = wait_for(lambda: (p := peer(device_id) or {}).get("live_online") is True and str(p.get("version") or "").startswith(version) and p, 180, 3)
+    check("x: Desktop heartbeats: online with its own version", bool(beats), f"{version} {short(peer(device_id), ('id', 'live_online', 'version', 'last_online'))}")
+    check("x: Desktop keeps its settings in the person's own folder",
+          sh(f"sudo sh -c 'ls /home/{LINUX_PERSON}/.config/neodesk*/*2.toml'")[0] == 0)
+    linux_app("--option", "nd-audit-file", "Y")
+    held = {}
+
+    def set_password(value):
+        held["password"] = value
+        info("v: neodesk --password", linux_app("--password", value))
+    if piece("rule") or piece("org"):
+        with section("v: unattended access off in the server's policy, on Linux (neodeskapp/neodesk#1017)"):
+            unattended_policy(c, device_id, set_password)
+    if not piece("base"):
+        return
+    with section("s: who may talk to Desktop's sockets (neodeskapp/neodesk#1143)"):
+        linux_sockets()
+    with section("t: terminals only in an active desktop session (neodeskapp/neodesk#1143)"):
+        if not held:
+            set_password(f"Nd-e2e-{random.randrange(10**6, 10**7)}")
+        password = held["password"]
+        shells = linux_terminal(device_id, password, linux_shells) or []
+        check("t: in the person's session a terminal opens a shell as the person", bool(shells) and all(line.startswith(LINUX_PERSON) for line in shells), shells)
+        closed = wait_for(lambda: not linux_shells(), 60, 2)
+        info("t: the shell ends with its caller", f"{bool(closed)} {linux_shells()}")
+        check("t: no terminal was refused there", linux_terminal_refusals() == 0, linux_terminal_refusals())
+        shown, out = desktop_session("greeter")
+        check("t: the login screen is the active session", shown, out)
+        marked = wait_for(lambda: [line for line in linux_servers() if line.endswith("--logind-session=")], 60, 2)
+        check("t: the service's --server is the login screen's, marked as one", bool(marked), linux_servers())
+        time.sleep(15)
+        old = linux_shells()
+        refused = linux_terminal(device_id, password, linux_terminal_refusals)
+        opened = [line for line in linux_shells() if line not in old]
+        check("t: at the login screen the computer refuses a terminal for want of a desktop session", bool(refused) and not opened, f"refusals {refused}, shells {opened}")
+        shown, out = desktop_session("back")
+        check("t: the person's session is active again", shown, out)
+        again = wait_for(lambda: [line for line in linux_servers() if line.startswith(LINUX_PERSON) and "--logind-session" not in line], 60, 2)
+        check("t: the service starts the person's --server again", bool(again), linux_servers())
 
 
 def set_server_by_cli(set_option):
@@ -3546,6 +3849,26 @@ def uninstall_entries():
               "Where-Object { $_.DisplayName -like 'NeoDesk*' } | ForEach-Object { \"$($_.PSChildName)=$($_.DisplayName) $($_.DisplayVersion)\" } }").splitlines()
 
 
+def firewall_rules(app):
+    """Every firewall rule for the installed program, whatever its name:
+    name|direction|action|enabled."""
+    out = ps(f"Get-NetFirewallApplicationFilter | Where-Object {{ $_.Program -eq '{Path(app) / 'neodesk.exe'}' }} | Get-NetFirewallRule | "
+             "ForEach-Object { \"$($_.DisplayName)|$($_.Direction)|$($_.Action)|$($_.Enabled)\" }", 180)
+    return sorted(line.strip() for line in out.splitlines() if line.strip())
+
+
+def check_firewall(prefix, app, product, wanted, when):
+    """The install's firewall choice (neodeskapp/neodesk#1173): with it the
+    program has exactly its two rules, without it none, and the choice is
+    kept for the next update."""
+    rules = firewall_rules(app)
+    names = {rule.split("|", 1)[0] for rule in rules}
+    ok = len(rules) == 2 and names == {f"{product} Service"} if wanted else rules == []
+    check(f"{prefix}: {'exactly two firewall rules' if wanted else 'no firewall rule'} for the installed program {when}", ok, rules)
+    saved = ps(f"(Get-ItemProperty 'HKLM:\\SOFTWARE\\NeoDesk\\{product}' -ErrorAction SilentlyContinue).FIREWALLRULES").strip()
+    check(f"{prefix}: the firewall choice is saved {when}", saved == ("1" if wanted else "0"), repr(saved))
+
+
 def app_log_lines(pattern=r"update|manifest", limit=40):
     """The Companion's own log lines about its update, from every folder the
     apps log to."""
@@ -3627,6 +3950,10 @@ def win_update_generic(c):
     console's Silent install) or its exe, updated to COMPANION_NEXT_TAG
     from the server after the import."""
     prefix = f"u {MODE}"
+    installer, _, choice = MODE.partition("-")
+    if not check(f"{prefix}: known update mode", installer in ("msi", "exe") and choice in ("", "no-firewall"), MODE):
+        return
+    firewall = choice == ""
     t_start = time.monotonic()
     if not import_release(c, COMPANION_TAG, prefix):
         return
@@ -3634,15 +3961,15 @@ def win_update_generic(c):
     old_manifest = companion_manifest()
     old_zip = manifest_asset(old_manifest, "windows", "x64", "zip")
     old_programs = zip_programs((release_dir(COMPANION_TAG) / old_zip["name"]).read_bytes()) if old_zip else {}
-    if MODE == "msi":
-        device_id = win_silent_install(c)
+    if installer == "msi":
+        device_id = win_silent_install(c, "" if firewall else "FIREWALLRULES=0")
         for line in processes():
             if "neodesk.exe" in line and "--" not in line.split(" ", 1)[-1]:
                 kill_tree(line.split("/", 1)[0])
     else:
         name = manifest_asset(old_manifest, "windows", "x64", "exe").get("name", "")
         exe = release_dir(COMPANION_TAG) / name
-        exit_code, out = run([str(exe), "--silent-install"], 420)
+        exit_code, out = run([str(exe), "--silent-install"] + ([] if firewall else ["FIREWALLRULES=0"]), 420)
         info(f"{prefix}: {name} --silent-install", f"exit {exit_code} {out[-300:]}")
         check(f"{prefix}: the exe installs NeoDesk Companion with its service",
               bool(wait_for(lambda: service("NeoDesk Companion") == "Running", 120, 3)) and (app / "neodesk.exe").exists(), f"service {service('NeoDesk Companion')}")
@@ -3657,6 +3984,7 @@ def win_update_generic(c):
         return
     check(f"{prefix}: the installed program files are the {tag_version(COMPANION_TAG)} build's", old_programs and not differing(app, old_programs),
           f"{len(old_programs)} programs, not the build's: {differing(app, old_programs)[:6]}")
+    check_firewall(prefix, app, "NeoDesk Companion", firewall, "before the update")
     settings = server_settings(app)
     info(f"{prefix}: server settings before the update", settings)
     old_version, new_version = tag_version(COMPANION_TAG), tag_version(COMPANION_NEXT_TAG)
@@ -3681,7 +4009,8 @@ def win_update_generic(c):
         check(f"{prefix}: the Companion's API server ({base}) serves the release's signed {name}", status == 200 and body == want, f"HTTP {status} {len(body)} bytes")
     status, _, _ = fetch(f"{API}/api/companion-update/generic/{COMPANION_NEXT_TAG}/manifest.json")
     info(f"{prefix}: the API port {API} to this machine for the update's manifest.json", f"HTTP {status}")
-    restart_and_update(c, prefix, "generic", app, device_id, settings, old_version, new_version, new_programs, old_programs)
+    if restart_and_update(c, prefix, "generic", app, device_id, settings, old_version, new_version, new_programs, old_programs):
+        check_firewall(prefix, app, "NeoDesk Companion", firewall, "after the update")
     entries = uninstall_entries()
     info(f"{prefix}: uninstall entries after", entries)
     check(f"{prefix}: one uninstall entry, NeoDesk Companion", len(entries) == 1 and "=NeoDesk Companion" in entries[0], entries)
@@ -3801,6 +4130,83 @@ def mac_wait_id(seconds=120):
     return wait_for(lambda: re.fullmatch(r"\d{6,}", mac_app("--get-id")) and mac_app("--get-id"), seconds, 3) or ""
 
 
+MAC_FAILED_UPDATE = "/var/root/.rustdeskupdate_failed"
+
+
+def mac_update_images():
+    """The disk images still attached that an update mounted: its private
+    copies are below /tmp/.rustdesk* or /tmp/.neodesk*."""
+    _, out = run(["hdiutil", "info"], 60)
+    return [line.strip() for line in out.splitlines() if re.search(r"/tmp/\.(rustdesk|neodesk)", line)]
+
+
+def mac_update_folders():
+    """What updates left of their private folders."""
+    _, out = run(["sudo", "sh", "-c", "ls -d /tmp/.rustdesk* /tmp/.neodesk* 2>/dev/null"], 30)
+    return out.split()
+
+
+def mac_restart_daemon(prefix):
+    code, out = run(["sudo", "launchctl", "kickstart", "-k", mac_daemon_label()], 60)
+    info(f"{prefix}: the root service restarted", f"exit {code} {out.strip()[-200:]}")
+
+
+def mac_old_app_runs_on(prefix, label, old_programs, device_id):
+    """After an update that didn't happen: the old app is whole, its
+    service and agent run with the same ID, and nothing of the try is left
+    mounted or beside the app."""
+    left = differing(MAC_APP, old_programs)
+    check(f"{prefix}: {label}: the installed programs are the old build's", not left, left[:6])
+    state = wait_for(lambda: (s := mac_daemon_state())[0] == "running" and s, 90, 3)
+    check(f"{prefix}: {label}: the background service runs", bool(state), mac_daemon_state())
+    now = mac_wait_id(90)
+    check(f"{prefix}: {label}: the Companion's agent answers with the same ID", now == device_id, f"before {device_id} after {now}")
+    beside = [p.name for p in MAC_APP.parent.glob("NeoDesk Companion.app.*")]
+    check(f"{prefix}: {label}: no backup or failed app is left beside it", not beside, beside)
+    mounted = mac_update_images()
+    check(f"{prefix}: {label}: no update image stays mounted", not mounted, mounted)
+
+
+def mac_update_faults(prefix, new_dmg, old_programs, device_id):
+    """An image that isn't the signed one is refused, and an update whose
+    app doesn't come up is taken back (neodeskapp/neodesk#1145)."""
+    served = [p for p in SRV.rglob(new_dmg["name"]) if p.is_file()]
+    if not check(f"{prefix}: the server keeps the imported dmg", len(served) == 1, served):
+        return
+    data = served[0].read_bytes()
+    middle = len(data) // 2
+    # The same size, one byte changed: only the hash tells
+    served[0].write_bytes(data[:middle] + bytes([data[middle] ^ 0xFF]) + data[middle + 1:])
+    try:
+        mac_restart_daemon(prefix)
+        refusal = lambda: [line for line in mac_root_log_lines(r"SHA256 mismatch") if new_dmg["name"] in line]  # noqa: E731
+        said = wait_for(refusal, 240, 5)
+        check(f"{prefix}: an image that isn't the signed one is refused: SHA256 mismatch", bool(said), (said or mac_root_log_lines())[-3:])
+        folders = mac_update_folders()
+        check(f"{prefix}: a refused image: its download folder is gone", not folders, folders)
+        mac_old_app_runs_on(prefix, "a refused image", old_programs, device_id)
+    finally:
+        served[0].write_bytes(data)
+
+    stop, seen = WORK / "hold-back-stop", WORK / "hold-back-seen"
+    holder = subprocess.Popen(["sudo", "bash", str(HERE / "macos-hold-back-update.sh"), str(MAC_APP), str(stop), str(seen)])
+    try:
+        mac_restart_daemon(prefix)
+        marker = lambda: run(["sudo", "test", "-e", MAC_FAILED_UPDATE], 30)[0] == 0  # noqa: E731
+        failed = wait_for(marker, 420, 5)
+        ended = seen.read_text().splitlines() if seen.exists() else []
+        check(f"{prefix}: an app that doesn't come up after the swap makes the update fail", bool(failed) and bool(ended), f"marker {failed}, new agents ended {len(ended)}")
+        verdict = lambda: run(["sudo", "sh", "-c", "cat /tmp/.rustdeskupdate-root-*/rustdesk_root_update.log"], 30)[1]  # noqa: E731
+        healthy = wait_for(lambda: "Rollback daemon and agents verified healthy" in verdict(), 180, 5)
+        check(f"{prefix}: the rollback found the old service and agent healthy", bool(healthy), verdict().splitlines()[-6:])
+        mac_old_app_runs_on(prefix, "a rollback", old_programs, device_id)
+    finally:
+        stop.write_text("")
+        holder.wait(30)
+    # A failed update waits 30 minutes: as if they had passed
+    run(["sudo", "rm", "-f", MAC_FAILED_UPDATE], 30)
+
+
 def mac_update_generic(c):
     """A generic Companion of COMPANION_TAG copied from its dmg to
     /Applications, its background service installed with --install-service
@@ -3859,9 +4265,10 @@ def mac_update_generic(c):
         status, _, body = fetch(f"{base}/api/companion-update/generic/latest/{name}")
         want = (release_dir(COMPANION_NEXT_TAG) / name).read_bytes()
         check(f"{prefix}: {base} serves the newest release's signed {name} under latest", status == 200 and body == want, f"HTTP {status} {len(body)} bytes")
+    if MODE == "faults" and new_dmg:
+        mac_update_faults(prefix, new_dmg, old_programs, device_id)
     t0 = time.monotonic()
-    code, out = run(["sudo", "launchctl", "kickstart", "-k", mac_daemon_label()], 60)
-    info(f"{prefix}: the root service restarted", f"exit {code} {out.strip()[-200:]}")
+    mac_restart_daemon(prefix)
 
     def updated():
         counts = version_counts(auto_import(c), "generic")
@@ -3882,6 +4289,8 @@ def mac_update_generic(c):
     now = {option: mac_app("--option", option) for option in SERVER_OPTIONS}
     check(f"{prefix}: the Companion keeps its server settings", now == settings and now.get("key") == server_key(), f"before {settings} after {now}")
     check(f"{prefix}: the server sees the updated Companion online", online(device_id), short(peer(device_id), ("id", "last_online", "hostname")))
+    beside, mounted = [p.name for p in MAC_APP.parent.glob("NeoDesk Companion.app.*")], mac_update_images()
+    check(f"{prefix}: the update leaves no backup beside the app and no image mounted", not beside and not mounted, f"{beside} {mounted}")
     if new_dmg:
         mac_notarised(f"{prefix}: the Companion the root service installed", MAC_APP, release_dir(COMPANION_NEXT_TAG) / new_dmg["name"])
     info(f"{prefix}: processes after the update", mac_processes())
@@ -5181,7 +5590,8 @@ def keep_app_logs():
                f"sudo cp /var/log/*service.err /var/log/*service.out '{target}/root/' 2>/dev/null; sudo chown -R $(id -u) '{target}'; true")
         else:
             sh(f"mkdir -p '{target}/user' '{target}/root'; cp -r ~/.local/share/logs/. '{target}/user/' 2>/dev/null; "
-               f"sudo cp -r /root/.local/share/logs/. '{target}/root/' 2>/dev/null; sudo chown -R $(id -u) '{target}'; true")
+               f"sudo cp -r /root/.local/share/logs/. '{target}/root/' 2>/dev/null; "
+               f"sudo cp -r /home/{LINUX_PERSON}/.local/share/logs '{target}/person' 2>/dev/null; sudo cp -r /var/lib/lightdm/.local/share/logs '{target}/greeter' 2>/dev/null; sudo chown -R $(id -u) '{target}'; true")
     except Exception as err:  # noqa: BLE001
         info("app logs not kept", repr(err))
 
@@ -6315,79 +6725,82 @@ def win_wazuh(c, device_id):
         wz = WazuhAdmin(env)
         on_start = lambda s: remember_key(wz, s["agent_id"])  # noqa: E731
         policy_switch(c, conn, True, "1.6.0")
-        sync_off_refusal(c, device_id, conn, address)
-        url = agent_package_url(WAZUH_VERSION)
-        hand = SRV / "console" / "wazuh" / "agent-packages.json"
-        hand.parent.mkdir(parents=True, exist_ok=True)
-        # An MSI whose SHA-512 is not the one of the file never reaches
-        # msiexec
-        hand.write_text(json.dumps([{"os": "windows", "arch": "any", "format": "msi", "version": WAZUH_VERSION, "url": url, "sha512": "0" * 128}]))
-        final, _ = wazuh_install(c, device_id, conn, address, "w: a tampered MSI", on_start)
-        check("w: an MSI with another SHA-512 is refused on the device", final.get("state") == "failed" and final.get("code") == "hash_mismatch",
-              f"{final.get('state')} {final.get('code')} {final.get('message')}")
-        left = sorted(p.name for p in STATE_WIN.parent.iterdir()) if STATE_WIN.parent.exists() else []
-        check("w: nothing of it was installed and the download is gone",
-              not win_product_codes() and not AGENT_WIN.exists() and service("WazuhSvc") in ("", None) and not [n for n in left if n.endswith(".msi")],
-              f"{win_product_codes()} {AGENT_WIN.exists()} {left}")
-        # The MSI of the server's own package table
-        hand.unlink()
-        final, started = wazuh_install(c, device_id, conn, address, "w: the MSI Wazuh publishes", on_start)
-        agent_id = started.get("agent_id", "")
-        if not agent_id:
-            info("w: the install", f"{final.get('state')} {final.get('code')} {final.get('message')}")
-            return
-        key = remember_key(wz, agent_id)
-        check("w: the device's answer confirms the agent", final.get("state") in ("installed", "connected"), f"{final.get('state')} {final.get('code')} {final.get('message')}")
-        check("w: the agent's service runs", service("WazuhSvc") == "Running", service("WazuhSvc"))
-        state = agent_file("wazuh-agent.state").decode("utf-8", "replace")
-        check("w: the agent's state file says connected", "status='connected'" in state, state[:200])
-        connected = synced_state(c, device_id, conn, "connected")
-        check("w: Wazuh's sync shows it connected", bool(connected), wazuh_state(c, device_id, conn).get("state"))
-        for name in ("client.keys", "ossec.conf"):
-            check(f"w: {name} is for SYSTEM and Administrators only, nothing inherited", win_private(AGENT_WIN / name), win_acl(AGENT_WIN / name))
-        info("w: the agent's folder", win_acl(AGENT_WIN))
-        check("w: NeoDesk's own folder is for SYSTEM and Administrators only, nothing inherited", win_private(STATE_WIN.parent), win_acl(STATE_WIN.parent))
-        rows = server_rows("SELECT CAST(payload AS TEXT) FROM device_telemetry_snapshots WHERE device_id = ? AND kind = 'wazuh_agent'", device_id)
-        stored = json.loads(rows[0][0]) if rows else {}
-        check("w: the device reports the fingerprint of the key Wazuh issued, and not the key",
-              bool(key) and stored.get("key_fp") == key_fp(key) and stored.get("agent_id") == agent_id and stored.get("supported") is True,
-              f"agent {stored.get('agent_id')}, supported {stored.get('supported')}")
-        managed = managed_state()
-        check("w: NeoDesk's own state names the connection, the agent and the key's fingerprint",
-              managed.get("connection") == conn and managed.get("agent_id") == agent_id and managed.get("key_fp") == key_fp(key), sorted(managed))
-        conf, block = block_of()
-        check("w: NeoDesk's block is in the agent's configuration once, with Windows line breaks",
-              conf.count("<!-- NeoDesk begin") == 1 and "\r\n" in block and "\n" not in block.replace("\r\n", ""), repr(block[-80:]))
-        check("w: the block names the manager, the labels and the device audit file",
-              f"<address>{address}</address>" in block and f'<label key="neodesk.device_id">{device_id}</label>' in block
-              and "device-audit.json</location>" in block and "<enabled>no</enabled>" in block, block[:600])
+        started = None
+        if piece("install"):
+            sync_off_refusal(c, device_id, conn, address)
+            url = agent_package_url(WAZUH_VERSION)
+            hand = SRV / "console" / "wazuh" / "agent-packages.json"
+            hand.parent.mkdir(parents=True, exist_ok=True)
+            # An MSI whose SHA-512 is not the one of the file never reaches
+            # msiexec
+            hand.write_text(json.dumps([{"os": "windows", "arch": "any", "format": "msi", "version": WAZUH_VERSION, "url": url, "sha512": "0" * 128}]))
+            final, _ = wazuh_install(c, device_id, conn, address, "w: a tampered MSI", on_start)
+            check("w: an MSI with another SHA-512 is refused on the device", final.get("state") == "failed" and final.get("code") == "hash_mismatch",
+                  f"{final.get('state')} {final.get('code')} {final.get('message')}")
+            left = sorted(p.name for p in STATE_WIN.parent.iterdir()) if STATE_WIN.parent.exists() else []
+            check("w: nothing of it was installed and the download is gone",
+                  not win_product_codes() and not AGENT_WIN.exists() and service("WazuhSvc") in ("", None) and not [n for n in left if n.endswith(".msi")],
+                  f"{win_product_codes()} {AGENT_WIN.exists()} {left}")
+            # The MSI of the server's own package table
+            hand.unlink()
+            final, started = wazuh_install(c, device_id, conn, address, "w: the MSI Wazuh publishes", on_start)
+            agent_id = started.get("agent_id", "")
+            if not agent_id:
+                info("w: the install", f"{final.get('state')} {final.get('code')} {final.get('message')}")
+                return
+            key = remember_key(wz, agent_id)
+            check("w: the device's answer confirms the agent", final.get("state") in ("installed", "connected"), f"{final.get('state')} {final.get('code')} {final.get('message')}")
+            check("w: the agent's service runs", service("WazuhSvc") == "Running", service("WazuhSvc"))
+            state = agent_file("wazuh-agent.state").decode("utf-8", "replace")
+            check("w: the agent's state file says connected", "status='connected'" in state, state[:200])
+            connected = synced_state(c, device_id, conn, "connected")
+            check("w: Wazuh's sync shows it connected", bool(connected), wazuh_state(c, device_id, conn).get("state"))
+            for name in ("client.keys", "ossec.conf"):
+                check(f"w: {name} is for SYSTEM and Administrators only, nothing inherited", win_private(AGENT_WIN / name), win_acl(AGENT_WIN / name))
+            info("w: the agent's folder", win_acl(AGENT_WIN))
+            check("w: NeoDesk's own folder is for SYSTEM and Administrators only, nothing inherited", win_private(STATE_WIN.parent), win_acl(STATE_WIN.parent))
+            rows = server_rows("SELECT CAST(payload AS TEXT) FROM device_telemetry_snapshots WHERE device_id = ? AND kind = 'wazuh_agent'", device_id)
+            stored = json.loads(rows[0][0]) if rows else {}
+            check("w: the device reports the fingerprint of the key Wazuh issued, and not the key",
+                  bool(key) and stored.get("key_fp") == key_fp(key) and stored.get("agent_id") == agent_id and stored.get("supported") is True,
+                  f"agent {stored.get('agent_id')}, supported {stored.get('supported')}")
+            managed = managed_state()
+            check("w: NeoDesk's own state names the connection, the agent and the key's fingerprint",
+                  managed.get("connection") == conn and managed.get("agent_id") == agent_id and managed.get("key_fp") == key_fp(key), sorted(managed))
+            conf, block = block_of()
+            check("w: NeoDesk's block is in the agent's configuration once, with Windows line breaks",
+                  conf.count("<!-- NeoDesk begin") == 1 and "\r\n" in block and "\n" not in block.replace("\r\n", ""), repr(block[-80:]))
+            check("w: the block names the manager, the labels and the device audit file",
+                  f"<address>{address}</address>" in block and f'<label key="neodesk.device_id">{device_id}</label>' in block
+                  and "device-audit.json</location>" in block and "<enabled>no</enabled>" in block, block[:600])
 
-        def files():
-            return (keys_sha(), hashlib.sha256(agent_file("ossec.conf")).hexdigest(),
-                    ps(f"(Get-Item -LiteralPath '{AGENT_WIN / 'ossec.conf'}').LastWriteTimeUtc.Ticks; (Get-Item -LiteralPath '{AGENT_WIN / 'client.keys'}').LastWriteTimeUtc.Ticks; "
-                       "(Get-CimInstance Win32_Service -Filter \"Name='WazuhSvc'\").ProcessId"))
-        start_mark = harness_sca_interval("w: the agent NeoDesk installed")
-        before = files()
-        final, again = wazuh_install(c, device_id, conn, address, "w: a second install", on_start)
-        check("w: a second install changes nothing", final.get("state") in ("installed", "connected") and files() == before
-              and "nothing changed" in (final.get("message") or ""), f"{final.get('state')} {final.get('message')}")
-        live_policy(c, wz, device_id, conn, agent_id, address, on_start, start_mark)
+            def files():
+                return (keys_sha(), hashlib.sha256(agent_file("ossec.conf")).hexdigest(),
+                        ps(f"(Get-Item -LiteralPath '{AGENT_WIN / 'ossec.conf'}').LastWriteTimeUtc.Ticks; (Get-Item -LiteralPath '{AGENT_WIN / 'client.keys'}').LastWriteTimeUtc.Ticks; "
+                           "(Get-CimInstance Win32_Service -Filter \"Name='WazuhSvc'\").ProcessId"))
+            start_mark = harness_sca_interval("w: the agent NeoDesk installed")
+            before = files()
+            final, again = wazuh_install(c, device_id, conn, address, "w: a second install", on_start)
+            check("w: a second install changes nothing", final.get("state") in ("installed", "connected") and files() == before
+                  and "nothing changed" in (final.get("message") or ""), f"{final.get('state')} {final.get('message')}")
+            live_policy(c, wz, device_id, conn, agent_id, address, on_start, start_mark)
 
-        # The agent's folder writable for Users: the job changes nothing
-        before = agent_files_now()
-        code, out = run(["icacls", str(AGENT_WIN), "/grant", "*S-1-5-32-545:(OI)(CI)M"], 60)
-        check("w: the agent's folder is made writable for Users", code == 0, out.strip()[-200:])
-        try:
-            started_rm, final_rm = agent_action(c, device_id, conn, "remove", "w: a remove with the folder writable for Users", busy=("removing",))
-            check("w: the device refuses the folder (agent_folder_unsafe)", final_rm.get("code") == "agent_folder_unsafe",
-                  f"{final_rm.get('state')} {final_rm.get('code')} {final_rm.get('message')}")
-            check("w: it changed nothing", agent_files_now() == before and bool(win_product_codes()) and service("WazuhSvc") == "Running")
-        finally:
-            code, out = run(["icacls", str(AGENT_WIN), "/remove:g", "*S-1-5-32-545"], 60)
-            info("w: the folder's rights put back", f"exit {code} {win_acl(AGENT_WIN)}")
-        remove_through_neodesk(c, wz, device_id, conn, agent_id, "w: the agent NeoDesk installed removed")
-        manage_hand_agent(c, wz, env, device_id, conn, address)
-        answers = json.dumps(wazuh_states(c, device_id)) + fleet_output(c, started.get("task_id"))
+            # The agent's folder writable for Users: the job changes nothing
+            before = agent_files_now()
+            code, out = run(["icacls", str(AGENT_WIN), "/grant", "*S-1-5-32-545:(OI)(CI)M"], 60)
+            check("w: the agent's folder is made writable for Users", code == 0, out.strip()[-200:])
+            try:
+                started_rm, final_rm = agent_action(c, device_id, conn, "remove", "w: a remove with the folder writable for Users", busy=("removing",))
+                check("w: the device refuses the folder (agent_folder_unsafe)", final_rm.get("code") == "agent_folder_unsafe",
+                      f"{final_rm.get('state')} {final_rm.get('code')} {final_rm.get('message')}")
+                check("w: it changed nothing", agent_files_now() == before and bool(win_product_codes()) and service("WazuhSvc") == "Running")
+            finally:
+                code, out = run(["icacls", str(AGENT_WIN), "/remove:g", "*S-1-5-32-545"], 60)
+                info("w: the folder's rights put back", f"exit {code} {win_acl(AGENT_WIN)}")
+            remove_through_neodesk(c, wz, device_id, conn, agent_id, "w: the agent NeoDesk installed removed")
+        if piece("manage"):
+            manage_hand_agent(c, wz, env, device_id, conn, address)
+        answers = json.dumps(wazuh_states(c, device_id)) + (fleet_output(c, started.get("task_id")) if started else "")
         check("w: the agent's key is in no answer of the console", not holds_secret(answers.encode()))
     finally:
         for name in ("ossec.log",):
@@ -6583,6 +6996,56 @@ def wazuh_lists_policy(wz, agent_id, name, label, mark, start="the job's restart
     return summary, checks
 
 
+VERSION_CHECK = 950005
+VERSION_KEY_WIN = r"HKLM:\SOFTWARE\NeoDesk\NeoDesk Headless"
+
+
+def check_result(checks, check_id):
+    """The result of one check in Wazuh's listing: passed, failed, or
+    "not applicable"."""
+    return next((ch.get("result") for ch in checks if str(ch.get("id")) == str(check_id)), None)
+
+
+def live_version_check(c, wz, device_id, conn, agent_id, manager, on_start):
+    """w: the policy's version check on a real Windows agent
+    (neodeskapp/neodesk#1139): it passes when the client's version is the
+    connection's minimum, fails when it is below it, and fails when the
+    registry value is missing. The value is in the 64-bit view of
+    HKLM\\SOFTWARE only, which the 32-bit agent has to read."""
+    value = ps(f"(Get-ItemProperty '{VERSION_KEY_WIN}').Version").strip()
+    core, _, suffix = value.partition("-")
+    if not check("w: the installed client keeps its version in the registry", re.fullmatch(r"\d+\.\d+\.\d+", core) is not None and not suffix, value):
+        return
+    other = ps("Test-Path 'HKLM:\\SOFTWARE\\WOW6432Node\\NeoDesk'").strip()
+    bits = ps(f"$b = [IO.File]::ReadAllBytes('{AGENT_WIN / 'wazuh-agent.exe'}'); '{{0:x4}}' -f [BitConverter]::ToUInt16($b, [BitConverter]::ToInt32($b, 60) + 4)").strip()
+    check("w: the agent is a 32-bit program and the 32-bit view has no NeoDesk key", bits == "014c" and other == "False", f"machine {bits}, WOW6432Node key {other}")
+    major, minor, patch = (int(n) for n in core.split("."))
+    for minimum, wanted, label in ((f"{major}.{minor}.{patch + 1}", "failed", "a client below the minimum"),
+                                   (core, "passed", "a client at the minimum")):
+        check(f"w: the minimum version becomes {minimum}", policy_switch(c, conn, True, minimum) == 200)
+        mark = len(agent_log())
+        final, _ = wazuh_install(c, device_id, conn, manager, f"w: an install with the minimum {minimum}", on_start)
+        name = managed_state().get("policy") or ""
+        check(f"w: the policy for {minimum} is in place", final.get("state") in ("installed", "connected") and policy_file(name)[0], f"{final.get('state')} {name}")
+        _, checks = wazuh_lists_policy(wz, agent_id, name, f"w: {label}", mark)
+        got = check_result(checks, VERSION_CHECK)
+        check(f"w: the version check of {label} ({value} for {minimum}): {wanted}", got == wanted, got)
+
+    def version_result():
+        return check_result(wz.call("GET", f"/sca/{agent_id}/checks/neodesk_client?limit=500")["data"]["affected_items"], VERSION_CHECK)
+    # The policy stays, only the value goes; the agent scans at its start
+    try:
+        ps(f"Remove-ItemProperty '{VERSION_KEY_WIN}' -Name Version")
+        gone = ps(f"(Get-Item '{VERSION_KEY_WIN}').Property -contains 'Version'").strip()
+        check("w: the registry value is gone, its key stays", gone == "False", gone)
+        restart_agent()
+        wait_for(lambda: version_result() == "failed", 90 + SCA_NEXT_SCAN, 15)
+        got = version_result()
+        check("w: the version check of a client without the value: failed", got == "failed", got)
+    finally:
+        ps(f"Set-ItemProperty '{VERSION_KEY_WIN}' -Name Version -Value '{value}'")
+
+
 def live_policy(c, wz, device_id, conn, agent_id, manager, on_start, start_mark):
     """w: NeoDesk's configuration-check policy on the agent NeoDesk
     installed (neodeskapp/neodesk#995): in place with its rights, named in
@@ -6599,22 +7062,20 @@ def live_policy(c, wz, device_id, conn, agent_id, manager, on_start, start_mark)
     neodesk_policy_part(name, 0, "w: the install's policy")
     summary, checks = wazuh_lists_policy(wz, agent_id, name, "w: the install's policy", start_mark, "the harness's restart")
     info("w: the policy's checks", [(ch.get("id"), ch.get("result"), ch.get("reason") or "", ch.get("title")) for ch in checks][:20])
-    # A changed policy (another minimum version) replaces the old file. On
-    # Windows the policy has no version check, so its text stays the same
+    # A changed policy (another minimum version) replaces the old file
     check("w: the policy's minimum version changes", policy_switch(c, conn, True, "1.6.1") == 200)
     mark = len(agent_log())
     final, _ = wazuh_install(c, device_id, conn, manager, "w: an install with the changed policy", on_start)
     new = managed_state().get("policy") or ""
+    check("w: the changed policy has another name, in place, and the old file is gone",
+          final.get("state") in ("installed", "connected") and new and new != name and policy_file(new)[0] and not policy_file(name)[0],
+          f"{final.get('state')} {final.get('code')} {name} -> {new}")
+    if new and new != name:
+        neodesk_policy_part(new, mark, "w: the changed policy")
+        wazuh_lists_policy(wz, agent_id, new, "w: the changed policy", mark)
     if WINDOWS:
-        check("w: on Windows the minimum version doesn't change the policy", final.get("state") in ("installed", "connected") and new == name,
-              f"{final.get('state')} {final.get('code')} {name} -> {new}")
-    else:
-        check("w: the changed policy has another name, in place, and the old file is gone",
-              final.get("state") in ("installed", "connected") and new and new != name and policy_file(new)[0] and not policy_file(name)[0],
-              f"{final.get('state')} {final.get('code')} {name} -> {new}")
-        if new and new != name:
-            neodesk_policy_part(new, mark, "w: the changed policy")
-            wazuh_lists_policy(wz, agent_id, new, "w: the changed policy", mark)
+        live_version_check(c, wz, device_id, conn, agent_id, manager, on_start)
+        new = managed_state().get("policy") or ""
     # The policy switched off: the next job takes the file and the block's line away
     check("w: the policy is switched off", policy_switch(c, conn, False) == 200)
     final, _ = wazuh_install(c, device_id, conn, manager, "w: an install with the policy off", on_start)
@@ -6672,104 +7133,106 @@ def linux_wazuh(c, device_id):
         name = re.sub(r"[^A-Za-z0-9_.-]+", "-", host).strip("-.") + "-" + device_id
         on_start = lambda s: remember_key(wz, s["agent_id"])  # noqa: E731
         policy_switch(c, conn, True, "1.6.0")
-        sync_off_refusal(c, device_id, conn, manager)
+        if piece("install"):
+            sync_off_refusal(c, device_id, conn, manager)
 
-        hand_agent(c, wz, device_id, conn, manager, name)
-        cancelled_install(c, wz, device_id, conn, manager, name)
+            hand_agent(c, wz, device_id, conn, manager, name)
+            cancelled_install(c, wz, device_id, conn, manager, name)
 
-        # A package whose SHA-512 is not the one of the file is never installed
-        hand = SRV / "console" / "wazuh" / "agent-packages.json"
-        hand.parent.mkdir(parents=True, exist_ok=True)
-        url = f"https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_{WAZUH_VERSION}-1_amd64.deb"
-        hand.write_text(json.dumps([{"os": "linux", "arch": "x86_64", "format": "deb", "version": WAZUH_VERSION, "url": url, "sha512": "0" * 128}]))
-        hand.chmod(0o600)
-        final, started = wazuh_install(c, device_id, conn, manager, "w: a tampered package", on_start)
-        check("w: a package with another SHA-512 is refused on the device", final.get("state") == "failed" and final.get("code") == "hash_mismatch",
-              f"{final.get('state')} {final.get('code')} {final.get('message')}")
-        check("w: nothing of it was installed", sh("dpkg -s wazuh-agent")[0] != 0 and not Path("/var/ossec/bin/wazuh-agentd").exists())
-        left = sh("sudo ls -A /var/lib/neodesk-wazuh 2>/dev/null")[1].split()
-        check("w: the download is gone", left == [], left)
-        rights = sh("sudo stat -c '%U %G %a' /var/lib/neodesk-wazuh")[1].split()
-        check("w: the download folder is root's, 0750", rights == ["root", "root", "750"], rights)
-        gone = wait_for(lambda: wz.agents(f"name={name}&select=id") == [], 180, 10)
-        check("w: the failed install's registration leaves Wazuh again", bool(gone), wz.agents(f"name={name}&select=id"))
-        hand.unlink()
+            # A package whose SHA-512 is not the one of the file is never installed
+            hand = SRV / "console" / "wazuh" / "agent-packages.json"
+            hand.parent.mkdir(parents=True, exist_ok=True)
+            url = f"https://packages.wazuh.com/4.x/apt/pool/main/w/wazuh-agent/wazuh-agent_{WAZUH_VERSION}-1_amd64.deb"
+            hand.write_text(json.dumps([{"os": "linux", "arch": "x86_64", "format": "deb", "version": WAZUH_VERSION, "url": url, "sha512": "0" * 128}]))
+            hand.chmod(0o600)
+            final, started = wazuh_install(c, device_id, conn, manager, "w: a tampered package", on_start)
+            check("w: a package with another SHA-512 is refused on the device", final.get("state") == "failed" and final.get("code") == "hash_mismatch",
+                  f"{final.get('state')} {final.get('code')} {final.get('message')}")
+            check("w: nothing of it was installed", sh("dpkg -s wazuh-agent")[0] != 0 and not Path("/var/ossec/bin/wazuh-agentd").exists())
+            left = sh("sudo ls -A /var/lib/neodesk-wazuh 2>/dev/null")[1].split()
+            check("w: the download is gone", left == [], left)
+            rights = sh("sudo stat -c '%U %G %a' /var/lib/neodesk-wazuh")[1].split()
+            check("w: the download folder is root's, 0750", rights == ["root", "root", "750"], rights)
+            gone = wait_for(lambda: wz.agents(f"name={name}&select=id") == [], 180, 10)
+            check("w: the failed install's registration leaves Wazuh again", bool(gone), wz.agents(f"name={name}&select=id"))
+            hand.unlink()
 
-        # The real package
-        final, started = wazuh_install(c, device_id, conn, manager, "w: the package Wazuh publishes", on_start)
-        agent_id = started.get("agent_id", "")
-        if not agent_id:
-            return
-        key = remember_key(wz, agent_id)
-        check("w: the device's answer confirms the agent", final.get("state") in ("installed", "connected"), f"{final.get('state')} {final.get('code')}")
-        connected = synced_state(c, device_id, conn, "connected")
-        state = wazuh_state(c, device_id, conn)
-        check("w: the agent is installed and connected", bool(connected), f"{state.get('state')} {state.get('code')} {state.get('message')}")
-        check("w: the agent is installed by its package", sh("dpkg -s wazuh-agent")[0] == 0, sh("dpkg-query -W wazuh-agent")[1].strip())
-        listed = wait_for(lambda: (lambda a: a if a and a[0].get("status") == "active" else None)(wz.agents(f"name={name}&select=id,name,status,version")), 180, 10) or []
-        check("w: the manager lists the agent active under <host>-<device id>", len(listed) == 1 and listed[0].get("id") == agent_id,
-              f"{name}: {listed}")
-        rows = server_rows("SELECT CAST(payload AS TEXT) FROM device_telemetry_snapshots WHERE device_id = ? AND kind = 'wazuh_agent'", device_id)
-        stored = json.loads(rows[0][0]) if rows else {}
-        check("w: the device reports the fingerprint of the key Wazuh issued, and not the key",
-              bool(key) and stored.get("key_fp") == key_fp(key) and stored.get("agent_id") == agent_id and not holds_secret(rows[0][0].encode() if rows else b""),
-              f"agent {stored.get('agent_id')}, fingerprint matches: {bool(key) and stored.get('key_fp') == key_fp(key)}")
-        def linked():
-            c.json("POST", f"/api/integrations/wazuh/connections/{conn}/sync", {})
-            _, view = c.json("GET", f"/api/integrations/wazuh/connections/{conn}/agents/{agent_id}")
-            agent = view.get("data") or {}
-            return agent if agent.get("link_kind") == "reported" else None
-        agent = wait_for(linked, 300, 15) or {}
-        if not agent:
-            _, view = c.json("GET", f"/api/integrations/wazuh/connections/{conn}/agents/{agent_id}")
-            agent = view.get("data") or {}
-        check("w: NeoDesk links the agent to the device by the device's report of the key's fingerprint", agent.get("device_id") == device_id and agent.get("link_kind") == "reported",
-              f"{agent.get('device_id')} {agent.get('link_kind')}")
-        keys_id = sh("sudo head -c 10 /var/ossec/etc/client.keys")[1].split(" ")[0]
-        check("w: the device's client.keys names the agent NeoDesk registered", keys_id == agent_id, keys_id)
-        managed = sh("sudo cat /var/lib/neodesk-wazuh/managed.json")[1]
-        try:
-            managed = json.loads(managed)
-        except ValueError:
-            managed = {}
-        check("w: NeoDesk's own state names the connection, the agent and the key's fingerprint",
-              managed.get("connection") == conn and managed.get("agent_id") == agent_id and managed.get("key_fp") == key_fp(key), sorted(managed))
-        conf = sh("sudo cat /var/ossec/etc/ossec.conf")[1]
-        block = conf[conf.find("<!-- NeoDesk begin"):conf.find("<!-- NeoDesk end -->")]
-        check("w: NeoDesk's block is in the agent's configuration once", conf.count("<!-- NeoDesk begin") == 1 and conf.count("<!-- NeoDesk end -->") == 1)
-        check("w: the block names the manager, the labels and the device audit file",
-              f"<address>{manager}</address>" in block and f'<label key="neodesk.device_id">{device_id}</label>' in block
-              and "<location>/var/lib/neodesk-audit/device-audit.json</location>" in block and "<log_format>json</log_format>" in block
-              and "<enabled>no</enabled>" in block, block[:600])
-        rights = sh("sudo stat -c '%U %G %a' /var/ossec/etc/ossec.conf /var/ossec/etc/client.keys")[1].split()
-        check("w: ossec.conf and client.keys have Wazuh's owner and mode", rights == ["root", "wazuh", "660", "root", "wazuh", "640"], rights)
+            # The real package
+            final, started = wazuh_install(c, device_id, conn, manager, "w: the package Wazuh publishes", on_start)
+            agent_id = started.get("agent_id", "")
+            if not agent_id:
+                return
+            key = remember_key(wz, agent_id)
+            check("w: the device's answer confirms the agent", final.get("state") in ("installed", "connected"), f"{final.get('state')} {final.get('code')}")
+            connected = synced_state(c, device_id, conn, "connected")
+            state = wazuh_state(c, device_id, conn)
+            check("w: the agent is installed and connected", bool(connected), f"{state.get('state')} {state.get('code')} {state.get('message')}")
+            check("w: the agent is installed by its package", sh("dpkg -s wazuh-agent")[0] == 0, sh("dpkg-query -W wazuh-agent")[1].strip())
+            listed = wait_for(lambda: (lambda a: a if a and a[0].get("status") == "active" else None)(wz.agents(f"name={name}&select=id,name,status,version")), 180, 10) or []
+            check("w: the manager lists the agent active under <host>-<device id>", len(listed) == 1 and listed[0].get("id") == agent_id,
+                  f"{name}: {listed}")
+            rows = server_rows("SELECT CAST(payload AS TEXT) FROM device_telemetry_snapshots WHERE device_id = ? AND kind = 'wazuh_agent'", device_id)
+            stored = json.loads(rows[0][0]) if rows else {}
+            check("w: the device reports the fingerprint of the key Wazuh issued, and not the key",
+                  bool(key) and stored.get("key_fp") == key_fp(key) and stored.get("agent_id") == agent_id and not holds_secret(rows[0][0].encode() if rows else b""),
+                  f"agent {stored.get('agent_id')}, fingerprint matches: {bool(key) and stored.get('key_fp') == key_fp(key)}")
+            def linked():
+                c.json("POST", f"/api/integrations/wazuh/connections/{conn}/sync", {})
+                _, view = c.json("GET", f"/api/integrations/wazuh/connections/{conn}/agents/{agent_id}")
+                agent = view.get("data") or {}
+                return agent if agent.get("link_kind") == "reported" else None
+            agent = wait_for(linked, 300, 15) or {}
+            if not agent:
+                _, view = c.json("GET", f"/api/integrations/wazuh/connections/{conn}/agents/{agent_id}")
+                agent = view.get("data") or {}
+            check("w: NeoDesk links the agent to the device by the device's report of the key's fingerprint", agent.get("device_id") == device_id and agent.get("link_kind") == "reported",
+                  f"{agent.get('device_id')} {agent.get('link_kind')}")
+            keys_id = sh("sudo head -c 10 /var/ossec/etc/client.keys")[1].split(" ")[0]
+            check("w: the device's client.keys names the agent NeoDesk registered", keys_id == agent_id, keys_id)
+            managed = sh("sudo cat /var/lib/neodesk-wazuh/managed.json")[1]
+            try:
+                managed = json.loads(managed)
+            except ValueError:
+                managed = {}
+            check("w: NeoDesk's own state names the connection, the agent and the key's fingerprint",
+                  managed.get("connection") == conn and managed.get("agent_id") == agent_id and managed.get("key_fp") == key_fp(key), sorted(managed))
+            conf = sh("sudo cat /var/ossec/etc/ossec.conf")[1]
+            block = conf[conf.find("<!-- NeoDesk begin"):conf.find("<!-- NeoDesk end -->")]
+            check("w: NeoDesk's block is in the agent's configuration once", conf.count("<!-- NeoDesk begin") == 1 and conf.count("<!-- NeoDesk end -->") == 1)
+            check("w: the block names the manager, the labels and the device audit file",
+                  f"<address>{manager}</address>" in block and f'<label key="neodesk.device_id">{device_id}</label>' in block
+                  and "<location>/var/lib/neodesk-audit/device-audit.json</location>" in block and "<log_format>json</log_format>" in block
+                  and "<enabled>no</enabled>" in block, block[:600])
+            rights = sh("sudo stat -c '%U %G %a' /var/ossec/etc/ossec.conf /var/ossec/etc/client.keys")[1].split()
+            check("w: ossec.conf and client.keys have Wazuh's owner and mode", rights == ["root", "wazuh", "660", "root", "wazuh", "640"], rights)
 
-        # A second install changes nothing on the device, also after the
-        # harness's own change outside NeoDesk's block
-        start_mark = harness_sca_interval("w: the agent NeoDesk installed")
-        files = "sudo sha256sum /var/ossec/etc/ossec.conf /var/ossec/etc/client.keys; sudo stat -c %Y /var/ossec/etc/ossec.conf /var/ossec/etc/client.keys; pidof wazuh-agentd"
-        before = sh(files)[1]
-        final, again = wazuh_install(c, device_id, conn, manager, "w: a second install", on_start)
-        after = sh(files)[1]
-        output = fleet_output(c, again.get("task_id"))
-        check("w: a second install changes nothing", final.get("state") in ("installed", "connected") and before == after and "nothing changed" in (final.get("message") or ""),
-              f"{final.get('state')} same files and agent process: {before == after}")
-        check("w: the task's output says so too", "nothing changed" in output)
-        check("w: the second install took the same agent", again.get("agent_id") == agent_id, again.get("agent_id"))
-        connected = synced_state(c, device_id, conn, "connected")
-        check("w: Wazuh's next sync shows it connected again", bool(connected), wazuh_state(c, device_id, conn).get("state"))
-        listed = wz.agents(f"name={name}&select=id")
-        check("w: Wazuh has one agent for the device", len(listed) == 1, listed)
+            # A second install changes nothing on the device, also after the
+            # harness's own change outside NeoDesk's block
+            start_mark = harness_sca_interval("w: the agent NeoDesk installed")
+            files = "sudo sha256sum /var/ossec/etc/ossec.conf /var/ossec/etc/client.keys; sudo stat -c %Y /var/ossec/etc/ossec.conf /var/ossec/etc/client.keys; pidof wazuh-agentd"
+            before = sh(files)[1]
+            final, again = wazuh_install(c, device_id, conn, manager, "w: a second install", on_start)
+            after = sh(files)[1]
+            output = fleet_output(c, again.get("task_id"))
+            check("w: a second install changes nothing", final.get("state") in ("installed", "connected") and before == after and "nothing changed" in (final.get("message") or ""),
+                  f"{final.get('state')} same files and agent process: {before == after}")
+            check("w: the task's output says so too", "nothing changed" in output)
+            check("w: the second install took the same agent", again.get("agent_id") == agent_id, again.get("agent_id"))
+            connected = synced_state(c, device_id, conn, "connected")
+            check("w: Wazuh's next sync shows it connected again", bool(connected), wazuh_state(c, device_id, conn).get("state"))
+            listed = wz.agents(f"name={name}&select=id")
+            check("w: Wazuh has one agent for the device", len(listed) == 1, listed)
 
-        answers = json.dumps(wazuh_states(c, device_id)) + output + fleet_output(c, started.get("task_id")) + json.dumps(c.json("GET", f"/api/peers/{device_id}/telemetry")[1])
-        check("w: the agent's key is in no answer of the console", not holds_secret(answers.encode()))
-        info("w: the agent", f"{agent_id} {name} {listed}")
-        live_policy(c, wz, device_id, conn, agent_id, manager, on_start, start_mark)
-        wazuh_audit_file(c, wz, device_id, conn, agent_id)
+            answers = json.dumps(wazuh_states(c, device_id)) + output + fleet_output(c, started.get("task_id")) + json.dumps(c.json("GET", f"/api/peers/{device_id}/telemetry")[1])
+            check("w: the agent's key is in no answer of the console", not holds_secret(answers.encode()))
+            info("w: the agent", f"{agent_id} {name} {listed}")
+            live_policy(c, wz, device_id, conn, agent_id, manager, on_start, start_mark)
+            wazuh_audit_file(c, wz, device_id, conn, agent_id)
 
-        # Remove, manage, upgrade (neodeskapp/neodesk-client#274)
-        remove_through_neodesk(c, wz, device_id, conn, agent_id, "w: the agent NeoDesk installed removed")
-        manage_hand_agent(c, wz, env, device_id, conn, manager)
+            # Remove, manage, upgrade (neodeskapp/neodesk-client#274)
+            remove_through_neodesk(c, wz, device_id, conn, agent_id, "w: the agent NeoDesk installed removed")
+        if piece("manage"):
+            manage_hand_agent(c, wz, env, device_id, conn, manager)
     finally:
         sh("sudo cp /var/ossec/logs/ossec.log '{0}/wazuh-agent-ossec.log' 2>/dev/null; sudo chown $(id -u) '{0}/wazuh-agent-ossec.log' 2>/dev/null; true".format(OUT))
         wazuh_down()
@@ -7869,14 +8332,20 @@ def main():
             win_portable_sessions(sign_in("new"))
         finally:
             os.environ.pop("ND_PERSON_PW", None)
+            os.environ.pop("ND_ADMIN_PW", None)
             for line in processes():
                 kill_tree(line.split("/", 1)[0])
-            ps(f"Remove-LocalUser -Name {PORTABLE_PERSON} -ErrorAction SilentlyContinue", 60)
+            ps(f"Remove-LocalUser -Name {PORTABLE_PERSON}, {PORTABLE_ADMIN} -ErrorAction SilentlyContinue", 60)
             keep_app_logs()
             info("processes at the end", processes())
             server.stop()
         return summary()
     if PART == "win-rdp":
+        # Its server would fetch the newest Companion release and offer it
+        # to the one under test; the job puts the hosts file back
+        with HOSTS.open("a", encoding="ascii") as f:
+            f.write("\n" + HOSTS_LINE + "\n")
+        run(["ipconfig", "/flushdns"], 30)
         server = Server(new_binary, "new")
         server.start()
         try:
@@ -7976,6 +8445,8 @@ def main():
                 with section("e: silent install from the console"):
                     device_id = win_silent_install(c)
                 if device_id:
+                    with section("o: the organization's update policy (neodeskapp/neodesk-client-test#15)"):
+                        update_policy(device_id, PF / "NeoDesk Companion")
                     with section("h: resource control rules (neodeskapp/neodesk#481)"):
                         win_resource_rules(c, PF / "NeoDesk Companion", device_id, "NeoDesk Companion")
                     with section("j: monitor rules (neodeskapp/neodesk#707)"):
@@ -8031,6 +8502,9 @@ def main():
         elif PART == "mac":
             with section("d: quick support on macOS"):
                 mac_quick_support(c, support, label)
+        elif PART == "linux-desktop":
+            with section("x: NeoDesk Desktop in a signed-in session on Linux (neodeskapp/neodesk#1043)"):
+                linux_desktop(c)
         elif PART == "linux-pair":
             with section("b: a Companion on Linux waits for approval"):
                 linux_pair(c, portal)

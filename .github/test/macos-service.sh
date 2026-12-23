@@ -4,7 +4,8 @@
 # administrator password at this point instead). Steps:
 #   1. The old Desktop alone (1.5.0's NeoDesk Client or a release candidate
 #      of NeoDesk Desktop): its install.scpt and plists as it fills them.
-#   2. NeoDesk Desktop alone (from $NEW_SRC, the commit of the build).
+#   2. NeoDesk Desktop alone (from $NEW_SRC, the commit of the build), and
+#      who may talk to its sockets.
 #   3. The update: the old Desktop with its jobs, then NeoDesk Desktop's
 #      install with the cleanup of a renamed old bundle, as the install
 #      button runs it.
@@ -138,6 +139,26 @@ run_install "$NEW_SRC" "NeoDesk Desktop" ""
 state "NeoDesk Desktop"
 check "NeoDesk Desktop: the service runs" service_runs "/Applications/NeoDesk Desktop.app"
 check "NeoDesk Desktop: the agent (--server) runs" sh -c "pgrep -fl 'NeoDesk Desktop.app/Contents/MacOS/NeoDesk Desktop --server' | grep -q ."
+# Who may talk to the app's sockets (neodeskapp/neodesk#1143): root may ask
+# the person's --server for its settings, which shows that the question is
+# understood; another program of the same account and another account may not,
+# and nobody but the app may talk to the root service
+MAIN_SOCKET="/tmp/neodesk-$UID_N/ipc" SERVICE_SOCKET=/tmp/neodesk-service/ipc_service
+probe() { local as="$1"; shift; sudo -u "$as" "$PYTHON" "$PROBE/ipc_probe.py" "$1" 2>/dev/null; }
+# Readable for every account, which the runner's own folders aren't
+PROBE="$(mktemp -d /tmp/ndprobe.XXXXXX)"; cp "$HERE/ipc_probe.py" "$PROBE/"; chmod -R a+rX "$PROBE"
+PYTHON=/usr/bin/python3
+info "sockets" "$(ls -leO@ "$MAIN_SOCKET" "$SERVICE_SOCKET" 2>&1 | tr '\n' ' ')"
+for want in "answered root $MAIN_SOCKET" "refused $USER_NAME $MAIN_SOCKET" "denied nobody $MAIN_SOCKET" \
+            "refused $USER_NAME $SERVICE_SOCKET" "refused nobody $SERVICE_SOCKET"; do
+  read -r expected account path <<< "$want"
+  got="$(probe "$account" "$path")"
+  name="sockets: another program as $account at $path is $expected"
+  if [ "$got" = "$expected" ]; then record PASS "$name"; else record FAIL "$name" "$got"; fi
+done
+info "sockets: what the app logged" "$(sudo grep -rhE 'Rejected .*(IPC|ipc)' "$HOME/Library/Logs/NeoDesk Desktop" "/var/root/Library/Logs/NeoDesk Desktop" 2>/dev/null | cut -c1-260 | tail -n 6 | tr '\n' ' ')"
+check "sockets: the app itself still reads its settings" sh -c "'/Applications/NeoDesk Desktop.app/Contents/MacOS/NeoDesk Desktop' --get-id | grep -qE '^[0-9]{6,}$'"
+rm -rf "$PROBE"
 uninstall_jobs
 
 # 3. The update: the old Desktop with its jobs, then NeoDesk Desktop's

@@ -65,11 +65,13 @@ on:
         type: boolean
         default: false
       console_matrix:
-        description: "console: the parts to run, as a JSON list"
+        description: "console: the parts to run, as a JSON list. The long ones also run in pieces side by side, which together are mode fresh: win-desktop and linux-desktop as base, rule and org, win-wazuh and linux-wazuh as install and manage"
         default: >-
           [{"part":"linux","mode":"fresh","os":"ubuntu-22.04"},
           {"part":"linux","mode":"upgrade","os":"ubuntu-22.04"},
-          {"part":"win-desktop","mode":"fresh","os":"windows-2022"},
+          {"part":"win-desktop","mode":"base","os":"windows-2022"},
+          {"part":"win-desktop","mode":"rule","os":"windows-2022"},
+          {"part":"win-desktop","mode":"org","os":"windows-2022"},
           {"part":"win-desktop","mode":"upgrade","os":"windows-2022"},
           {"part":"win-companion","mode":"fresh","os":"windows-2022"},
           {"part":"win-companion","mode":"upgrade","os":"windows-2022"},
@@ -145,6 +147,9 @@ jobs:
           gh run download "${{ inputs.desktop_run }}" -R "$SRC" -n "neodesk-unsigned-macos-${{ matrix.arch }}" -D new-desktop
           gh run download "${{ inputs.companion_run }}" -R "$SRC" -n "neodesk-unsigned-macos-${{ matrix.arch }}" -D new-companion
           find old new-desktop new-companion -type f | sort
+      - name: Keep the published releases out of reach
+        shell: bash
+        run: bash .github/test/published-releases.sh block
       - name: Update test
         env:
           ARCH: ${{ matrix.arch }}
@@ -158,6 +163,10 @@ jobs:
           export SERVER_BIN="$PWD/server/neodesk-server-darwin-${{ matrix.goarch }}"
           export NEW_COMPANION="$(find new-companion -name '*-app.tar.gz' | head -n1)"
           bash .github/test/macos-update.sh
+      - name: Put the hosts file back
+        if: always()
+        shell: bash
+        run: bash .github/test/published-releases.sh allow
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -185,6 +194,9 @@ jobs:
           cp new-companion-raw/neodesk-*-x86_64.msi new-companion/NeoDesk-Companion-0.0.0-x64.msi
           cp new-companion-raw/neodesk-*-x86_64.exe new-companion/NeoDesk-Companion-0.0.0-x64.exe
           find old new-desktop new-companion server -type f | sort
+      - name: Keep the published releases out of reach
+        shell: bash
+        run: bash .github/test/published-releases.sh block
       - name: Update test
         shell: pwsh
         env:
@@ -194,6 +206,10 @@ jobs:
           SERVER_EXE: ${{ github.workspace }}\server\neodesk-server-windows-amd64.exe
           OUT: ${{ github.workspace }}\out
         run: ./.github/test/windows-update.ps1
+      - name: Put the hosts file back
+        if: always()
+        shell: bash
+        run: bash .github/test/published-releases.sh allow
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -325,10 +341,10 @@ jobs:
           path: shots
 
   # The background service on macOS through the apps' own install scripts,
-  # run as root (macos-service.sh).
+  # run as root (macos-service.sh). On Intel, where runners are not short.
   service:
     if: contains(inputs.jobs, 'service')
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
@@ -349,9 +365,12 @@ jobs:
       - name: Fetch the dmgs
         run: |
           set -euo pipefail
-          gh release download "${{ inputs.old_desktop }}" -R "$SRC" -D old -p "neodesk-*-macos-aarch64.dmg"
-          gh run download "${{ inputs.desktop_run }}" -R "$SRC" -n neodesk-unsigned-macos-aarch64 -D new
+          gh release download "${{ inputs.old_desktop }}" -R "$SRC" -D old -p "neodesk-*-macos-x86_64.dmg"
+          gh run download "${{ inputs.desktop_run }}" -R "$SRC" -n neodesk-unsigned-macos-x86_64 -D new
           ls old new
+      - name: Keep the published releases out of reach
+        shell: bash
+        run: bash .github/test/published-releases.sh block
       - name: Service test
         env:
           OUT: ${{ github.workspace }}/out
@@ -362,6 +381,10 @@ jobs:
           export OLD_DMG="$(ls "$PWD"/old/*.dmg | head -n1)"
           export NEW_DMG="$(ls "$PWD"/new/*.dmg | head -n1)"
           bash .github/test/macos-service.sh
+      - name: Put the hosts file back
+        if: always()
+        shell: bash
+        run: bash .github/test/published-releases.sh allow
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -371,8 +394,14 @@ jobs:
   # The Windows installers of desktop_run: silent install with the server's
   # values, repair, install over the running app, removal and what it
   # leaves (windows-installer.ps1).
+  # With firewall_headless_run the firewall cases, one job per app.
   installer:
     if: contains(inputs.jobs, 'installer')
+    strategy:
+      fail-fast: false
+      matrix:
+        product: ${{ fromJSON(inputs.firewall_headless_run != '' && '["NeoDesk Desktop", "NeoDesk Companion", "NeoDesk Headless"]' || '["NeoDesk Desktop"]') }}
+    name: installer ${{ inputs.firewall_headless_run != '' && matrix.product || '' }}
     runs-on: windows-2022
     timeout-minutes: 45
     steps:
@@ -387,14 +416,6 @@ jobs:
           gh run download "${{ inputs.desktop_run }}" -R "$SRC" -n neodesk-windows-installers-x86_64 -D new-desktop
           gh release download "${{ inputs.server_ref }}" -R neodeskapp/neodesk -D server -p "neodesk-server-windows-amd64.exe"
           find new-desktop server -type f | sort
-      - name: Installer test
-        if: inputs.firewall_headless_run == ''
-        shell: pwsh
-        env:
-          NEW_DESKTOP: ${{ github.workspace }}\new-desktop
-          SERVER_EXE: ${{ github.workspace }}\server\neodesk-server-windows-amd64.exe
-          OUT: ${{ github.workspace }}\out
-        run: ./.github/test/windows-installer.ps1
       - name: Fetch installer artifacts for the firewall test
         if: inputs.firewall_headless_run != ''
         shell: bash
@@ -405,14 +426,26 @@ jobs:
         run: |
           set -euo pipefail
           gh run download "$DESKTOP_RUN" -R "$SRC" -n neodesk-windows-installers-x86_64 -D new-desktop
-          gh run download "$COMPANION_RUN" -R "$SRC" -n companion-neodesk-windows-installers-x86_64 -D new-companion
+          gh run download "$COMPANION_RUN" -R "$SRC" -p "*neodesk-windows-installers-x86_64" -D new-companion
           gh run download "$HEADLESS_RUN" -R "$SRC" -n neodesk-headless-windows-x86_64 -D dl
           gh release download desktop-v1.6.0 -R "$SRC" -D released -p "neodesk-1.6.0-windows-x86_64.msi"
           gh release download companion-v1.0.0 -R "$SRC" -D released -p "NeoDesk-Companion-1.0.0-x64.msi"
+      - name: Keep the published releases out of reach
+        shell: bash
+        run: bash .github/test/published-releases.sh block
+      - name: Installer test
+        if: inputs.firewall_headless_run == ''
+        shell: pwsh
+        env:
+          NEW_DESKTOP: ${{ github.workspace }}\new-desktop
+          SERVER_EXE: ${{ github.workspace }}\server\neodesk-server-windows-amd64.exe
+          OUT: ${{ github.workspace }}\out
+        run: ./.github/test/windows-installer.ps1
       - name: Installer firewall test
         if: inputs.firewall_headless_run != ''
         shell: pwsh
         env:
+          PRODUCT: ${{ matrix.product }}
           NEW_DESKTOP: ${{ github.workspace }}\new-desktop
           NEW_COMPANION: ${{ github.workspace }}\new-companion
           NEW_HEADLESS: ${{ github.workspace }}\new-headless
@@ -423,10 +456,14 @@ jobs:
           $zip = Get-ChildItem dl -Filter '*.zip' -File | Select-Object -First 1
           Expand-Archive -LiteralPath $zip.FullName -DestinationPath $env:NEW_HEADLESS
           ./.github/test/windows-installer-firewall.ps1
+      - name: Put the hosts file back
+        if: always()
+        shell: bash
+        run: bash .github/test/published-releases.sh allow
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: installer-windows-results
+          name: installer-windows${{ inputs.firewall_headless_run != '' && format('-{0}', matrix.product) || '' }}-results
           path: out
 
   # The lock of the settings in the installed service on Windows
@@ -446,12 +483,19 @@ jobs:
           set -euo pipefail
           gh run download "${{ inputs.desktop_run }}" -R "$SRC" -n neodesk-windows-installers-x86_64 -D new-desktop
           find new-desktop -type f | sort
+      - name: Keep the published releases out of reach
+        shell: bash
+        run: bash .github/test/published-releases.sh block
       - name: Lock test
         shell: pwsh
         env:
           NEW_DESKTOP: ${{ github.workspace }}\new-desktop
           OUT: ${{ github.workspace }}\out
         run: ./.github/test/windows-lock.ps1
+      - name: Put the hosts file back
+        if: always()
+        shell: bash
+        run: bash .github/test/published-releases.sh allow
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -479,6 +523,9 @@ jobs:
           set -euo pipefail
           gh run download "${{ inputs.desktop_run }}" -R "$SRC" -n neodesk-unsigned-macos-aarch64 -D new
           ls new
+      - name: Keep the published releases out of reach
+        shell: bash
+        run: bash .github/test/published-releases.sh block
       - name: Lock test
         env:
           OUT: ${{ github.workspace }}/out
@@ -486,6 +533,10 @@ jobs:
         run: |
           export NEW_DMG="$(ls "$PWD"/new/*.dmg | head -n1)"
           bash .github/test/macos-lock.sh
+      - name: Put the hosts file back
+        if: always()
+        shell: bash
+        run: bash .github/test/published-releases.sh allow
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -494,13 +545,21 @@ jobs:
 
   # The app's own updater against the real releases on GitHub: the dev build
   # of desktop_run, on the Beta channel, installs the newest desktop release
-  # by itself (windows-updater.ps1, macos-updater.sh).
+  # by itself (windows-updater.ps1, macos-updater.sh). A build of any
+  # client branch will do: neodesk-desktop-release.yml --ref <branch>
+  # -f release=false.
   updater:
     if: contains(inputs.jobs, 'updater')
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2022, macos-15]
+        # macOS 15 on Intel, where runners are not short; xcode-27 is the
+        # runner image with macOS 27, Apple silicon only
+        os: [macos-15-intel, xcode-27]
+        kind: [""]
+        include:
+          - { os: windows-2022, kind: msi }
+          - { os: windows-2022, kind: exe }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
     steps:
@@ -519,6 +578,7 @@ jobs:
         run: |
           set -euo pipefail
           name=neodesk-unsigned-macos-aarch64
+          if [ "$(uname -m)" = x86_64 ]; then name=neodesk-unsigned-macos-x86_64; fi
           if [ "$RUNNER_OS" = Windows ]; then name=neodesk-windows-installers-x86_64; fi
           # A run of one platform has no build for the other system
           if ! gh run download "${{ inputs.desktop_run }}" -R "$SRC" -n "$name" -D new-desktop; then
@@ -527,8 +587,8 @@ jobs:
             exit 0
           fi
           find new-desktop -type f | sort
-          # The newest desktop release, which Beta takes
-          target="$(gh api "repos/$SRC/releases?per_page=100" --jq '.[] | select(.draft | not) | .tag_name' \
+          # The newest desktop release, which Beta takes, and the newest stable one
+          read -r target stable < <(gh api "repos/$SRC/releases?per_page=100" --jq '.[] | select(.draft | not) | .tag_name' \
             | python3 -c '
           import re, sys
           def key(v):
@@ -536,13 +596,14 @@ jobs:
               parts = [(0, int(p), "") if p.isdigit() else (1, 0, p) for p in pre.split(".")] if pre else []
               return (tuple(int(n) for n in core.split(".")), not pre, parts)
           vs = [t[len("desktop-v"):] for t in sys.stdin.read().split() if re.fullmatch(r"desktop-v\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?", t)]
-          print(max(vs, key=key))')"
-          echo "TARGET=$target" >> "$GITHUB_ENV"
-          echo "Beta should reach $target"
+          print(max(vs, key=key), max((v for v in vs if "-" not in v), key=key))')
+          printf 'TARGET=%s\nSTABLE=%s\n' "$target" "$stable" >> "$GITHUB_ENV"
+          echo "Beta should reach $target, Stable $stable"
       - name: Updater test (Windows)
         if: runner.os == 'Windows' && env.SKIP != '1'
         shell: pwsh
         env:
+          KIND: ${{ matrix.kind }}
           NEW_DESKTOP: ${{ github.workspace }}\new-desktop
           OUT: ${{ github.workspace }}\out
         run: ./.github/test/windows-updater.ps1
@@ -558,7 +619,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: updater-${{ runner.os }}-results
+          name: updater-${{ matrix.os }}${{ matrix.kind && format('-{0}', matrix.kind) }}-results
           path: out
 
   # The console built from server main with the renamed apps, end to end
@@ -776,6 +837,12 @@ jobs:
             gh release download "${{ inputs.kx_old_desktop }}" -R "$SRC" -D kx-old -p "neodesk-*-windows-x86_64.exe"
             ls kx-new | head -20; ls kx-old
           fi
+      - name: The Desktop of desktop_run on Linux, in a signed-in session
+        if: matrix.part == 'linux-desktop'
+        run: |
+          set -euo pipefail
+          gh run download "${{ inputs.desktop_run }}" -R "$SRC" -p "neodesk-*-x86_64.deb" -D run-desktop
+          find run-desktop -type f
       - name: NeoDesk Headless of desktop_run, for the rules, Wazuh and response parts
         if: (endsWith(matrix.part, '-rules') || endsWith(matrix.part, '-wazuh') || endsWith(matrix.part, '-response')) && matrix.part != 'win-desktop-wazuh'
         shell: bash
@@ -936,6 +1003,9 @@ jobs:
           sparse-checkout: src/platform
       - name: Fetch the build
         run: gh run download "${{ inputs.desktop_run }}" -R "$SRC" -n "neodesk-unsigned-macos-${{ matrix.arch }}" -D new
+      - name: Keep the published releases out of reach
+        shell: bash
+        run: bash .github/test/published-releases.sh block
       - name: First start and service
         env:
           OUT: ${{ github.workspace }}/out
@@ -944,6 +1014,10 @@ jobs:
         run: |
           export DMG="$(find "$PWD/new" -name '*.dmg' | head -n1)"
           bash .github/test/platform-macos.sh
+      - name: Put the hosts file back
+        if: always()
+        shell: bash
+        run: bash .github/test/published-releases.sh allow
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -970,6 +1044,9 @@ jobs:
       - name: Fetch the build
         shell: bash
         run: gh run download "${{ inputs.desktop_run }}" -R "$SRC" -n "neodesk-windows-installers-${{ matrix.arch }}" -D new
+      - name: Keep the published releases out of reach
+        shell: bash
+        run: bash .github/test/published-releases.sh block
       - name: First start
         shell: pwsh
         env:
@@ -977,6 +1054,10 @@ jobs:
           ARCH: ${{ matrix.arch }}
           OUT: ${{ github.workspace }}\out
         run: ./.github/test/platform-windows.ps1
+      - name: Put the hosts file back
+        if: always()
+        shell: bash
+        run: bash .github/test/published-releases.sh allow
       - uses: actions/upload-artifact@v4
         if: always()
         with:

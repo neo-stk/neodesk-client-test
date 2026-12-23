@@ -29,8 +29,7 @@ function Invoke-Checked([string]$File, [string[]]$Arguments) {
     if ($code -ne 0) { throw "$File returned $code" }
 }
 
-function Assert-Rules([string]$Product, [int]$Expected, [string]$Step, [string]$Program = '') {
-    if (-not $Program) { $Program = Join-Path $env:ProgramFiles "$Product\neodesk.exe" }
+function Get-Rules([string]$Product, [string]$Step, [string]$Program) {
     $output = & netsh.exe advfirewall firewall show rule name=all verbose
     if ($LASTEXITCODE -ne 0) { throw 'netsh could not list the firewall rules' }
     $name = [regex]::Escape("$Product Service")
@@ -40,6 +39,12 @@ function Assert-Rules([string]$Product, [int]$Expected, [string]$Step, [string]$
         $_ -match "(?m)^[ \t]*Program:[ \t]*$file[ \t]*$"
     })
     $output | Set-Content (Join-Path $env:OUT "$Product-$Step.txt")
+    return ,$rules
+}
+
+function Assert-Rules([string]$Product, [int]$Expected, [string]$Step, [string]$Program = '') {
+    if (-not $Program) { $Program = Join-Path $env:ProgramFiles "$Product\neodesk.exe" }
+    $rules = Get-Rules $Product $Step $Program
     Assert-That ($rules.Count -eq $Expected) "$Product $Step" "expected $Expected firewall rules for $Program, found $($rules.Count)"
 }
 
@@ -146,12 +151,24 @@ function New-UpgradeMsi([string]$Source, [string]$Target, [switch]$FailAfterRemo
     }
 }
 
+function Set-RollbackPolicy([bool]$Disabled) {
+    $key = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Installer'
+    if ($Disabled) {
+        New-Item -Path $key -Force | Out-Null
+        Set-ItemProperty -Path $key -Name DisableRollback -Value 1 -Type DWord
+    } else {
+        Remove-ItemProperty -Path $key -Name DisableRollback -ErrorAction SilentlyContinue
+    }
+}
+
+# One app per job when PRODUCT names it, else all three
+function Wanted([string]$Name) { -not $env:PRODUCT -or $env:PRODUCT -eq $Name }
 $products = @(
     @{ Name = 'NeoDesk Desktop'; Artifacts = $env:NEW_DESKTOP; ReleasedMsi = $env:RELEASED_DESKTOP_MSI },
     @{ Name = 'NeoDesk Companion'; Artifacts = $env:NEW_COMPANION; ReleasedMsi = $env:RELEASED_COMPANION_MSI }
 )
 
-foreach ($item in $products) {
+foreach ($item in $products | Where-Object { Wanted $_.Name }) {
     $product = $item.Name
     $msi = (Get-ChildItem $item.Artifacts -Filter 'neodesk-*.msi' -Recurse -File | Select-Object -First 1).FullName
     $exe = (Get-ChildItem $item.Artifacts -Filter 'neodesk-*.exe' -Recurse -File | Select-Object -First 1).FullName
@@ -190,6 +207,63 @@ foreach ($item in $products) {
         Invoke-Msi @('/x', $upgradedCode) "$product-released-remove-$expected"
         Assert-Removed $product
         Assert-Rules $product 0 "released-removed-$expected"
+        Clear-TestRules $product $installed
+    }
+
+    # An update into another folder leaves nothing for the old one, and no
+    # rule of another program goes (neodesk#1218).
+    $moved = Join-Path $env:SystemDrive "$product moved\$product\neodesk.exe"
+    foreach ($policy in $false, $true) {
+        $name = if ($policy) { 'moved-no-rollback' } else { 'moved' }
+        Invoke-Msi @('/i', "`"$($item.ReleasedMsi)`"") "$product-$name-released"
+        Assert-Rules $product 2 "$name-released"
+        # The released MSI deletes two rules by the shared name alone, of any
+        # program, on its way out. What it leaves of these must stay.
+        foreach ($i in 1..4) { Add-TestRule 'neodesk Service' $other }
+        Set-RollbackPolicy $policy
+        try {
+            Invoke-Msi @('/i', "`"$(Join-Path $env:RUNNER_TEMP "$product upgrade 2.msi")`"", "INSTALLFOLDER=`"$(Split-Path (Split-Path $moved))`"") "$product-$name-upgrade"
+        } finally {
+            Set-RollbackPolicy $false
+        }
+        Assert-Running $product
+        Assert-That (Test-Path $moved) "$product $name is in the new folder" $moved
+        Assert-Rules $product 0 "$name-old-folder"
+        Assert-Rules $product 2 "$name-new-folder" $moved
+        $kept = (Get-Rules $product "$name-other-program" $other).Count
+        Assert-That ($kept -ge 2) "$product $name keeps the other program's rules" "$kept of 4 left"
+        Invoke-Msi @('/x', (Product-Code $product)) "$product-$name-remove"
+        Assert-Removed $product
+        Assert-Rules $product 0 "$name-removed" $moved
+        foreach ($program in $installed, $moved, $other) { Clear-TestRules $product $program }
+    }
+
+    # Windows Installer skips commit actions with rollback disabled, by the
+    # policy or by the property (neodesk#1175).
+    foreach ($case in @(
+        @{ Name = 'policy-0'; Expected = 0; Options = @('FIREWALLRULES=0') },
+        @{ Name = 'policy-2'; Expected = 2; Options = @() },
+        @{ Name = 'property-0'; Expected = 0; Options = @('FIREWALLRULES=0', 'DISABLEROLLBACK=1') }
+    )) {
+        $expected = $case.Expected
+        $name = "no-rollback-$($case.Name)"
+        # Built by the released upgrades above.
+        $upgrade = Join-Path $env:RUNNER_TEMP "$product upgrade $expected.msi"
+        Invoke-Msi @('/i', "`"$($item.ReleasedMsi)`"") "$product-$name-released"
+        Assert-Rules $product 2 "$name-released"
+        Set-RollbackPolicy ($case.Name -like 'policy-*')
+        try {
+            Invoke-Msi (@('/i', "`"$upgrade`"") + $case.Options) "$product-$name-upgrade"
+        } finally {
+            Set-RollbackPolicy $false
+        }
+        Assert-Running $product
+        $log = Get-Content -Raw (Join-Path $env:OUT "$product-$name-upgrade.log")
+        Assert-That ($log -match 'RollbackDisabled') "$product $name ran with rollback disabled"
+        Assert-Rules $product $expected "$name-upgrade"
+        Invoke-Msi @('/x', (Product-Code $product)) "$product-$name-remove"
+        Assert-Removed $product
+        Assert-Rules $product 0 "$name-removed"
         Clear-TestRules $product $installed
     }
 
@@ -308,34 +382,36 @@ foreach ($item in $products) {
     Assert-Rules $product 0 'exe-removed'
 }
 
-$product = 'NeoDesk Headless'
-$installer = (Get-ChildItem $env:NEW_HEADLESS -Filter install.ps1 -Recurse -File | Select-Object -First 1).FullName
-$command = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$installer`"")
-$invalid = Invoke-Installer powershell.exe ($command + @('-FirewallRules', '2'))
-Assert-That ($invalid -eq 1) "$product rejects an invalid value" "exit $invalid"
-if ($invalid -eq 0) { Invoke-Checked powershell.exe ($command + '-Uninstall') }
-Assert-Removed $product
+if (Wanted 'NeoDesk Headless') {
+    $product = 'NeoDesk Headless'
+    $installer = (Get-ChildItem $env:NEW_HEADLESS -Filter install.ps1 -Recurse -File | Select-Object -First 1).FullName
+    $command = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$installer`"")
+    $invalid = Invoke-Installer powershell.exe ($command + @('-FirewallRules', '2'))
+    Assert-That ($invalid -eq 1) "$product rejects an invalid value" "exit $invalid"
+    if ($invalid -eq 0) { Invoke-Checked powershell.exe ($command + '-Uninstall') }
+    Assert-Removed $product
 
-Invoke-Checked powershell.exe ($command + @('-FirewallRules', '0'))
-Assert-Running $product
-Assert-Rules $product 0 'opt-out'
-Invoke-Checked powershell.exe $command
-Assert-Running $product
-Assert-Rules $product 0 'update'
-Invoke-Checked powershell.exe ($command + '-Uninstall')
-Assert-Removed $product
+    Invoke-Checked powershell.exe ($command + @('-FirewallRules', '0'))
+    Assert-Running $product
+    Assert-Rules $product 0 'opt-out'
+    Invoke-Checked powershell.exe $command
+    Assert-Running $product
+    Assert-Rules $product 0 'update'
+    Invoke-Checked powershell.exe ($command + '-Uninstall')
+    Assert-Removed $product
 
-Invoke-Checked powershell.exe $command
-Assert-Running $product
-Assert-Rules $product 0 'default'
-Invoke-Checked powershell.exe ($command + @('-FirewallRules', '1'))
-Assert-Rules $product 2 'opt-in'
-Invoke-Checked powershell.exe $command
-Assert-Rules $product 2 'update-opt-in'
-Invoke-Checked powershell.exe ($command + @('-FirewallRules', '0'))
-Assert-Rules $product 0 'explicit-opt-out-over-opt-in'
-Invoke-Checked powershell.exe ($command + '-Uninstall')
-Assert-Removed $product
-Assert-Rules $product 0 'removed'
+    Invoke-Checked powershell.exe $command
+    Assert-Running $product
+    Assert-Rules $product 0 'default'
+    Invoke-Checked powershell.exe ($command + @('-FirewallRules', '1'))
+    Assert-Rules $product 2 'opt-in'
+    Invoke-Checked powershell.exe $command
+    Assert-Rules $product 2 'update-opt-in'
+    Invoke-Checked powershell.exe ($command + @('-FirewallRules', '0'))
+    Assert-Rules $product 0 'explicit-opt-out-over-opt-in'
+    Invoke-Checked powershell.exe ($command + '-Uninstall')
+    Assert-Removed $product
+    Assert-Rules $product 0 'removed'
+}
 
 if ($script:failures) { throw "$script:failures firewall assertions failed" }
