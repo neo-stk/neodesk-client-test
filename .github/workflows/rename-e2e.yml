@@ -325,10 +325,10 @@ jobs:
           path: shots
 
   # The background service on macOS through the apps' own install scripts,
-  # run as root (macos-service.sh).
+  # run as root (macos-service.sh). On Intel, where runners are not short.
   service:
     if: contains(inputs.jobs, 'service')
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
@@ -349,8 +349,8 @@ jobs:
       - name: Fetch the dmgs
         run: |
           set -euo pipefail
-          gh release download "${{ inputs.old_desktop }}" -R "$SRC" -D old -p "neodesk-*-macos-aarch64.dmg"
-          gh run download "${{ inputs.desktop_run }}" -R "$SRC" -n neodesk-unsigned-macos-aarch64 -D new
+          gh release download "${{ inputs.old_desktop }}" -R "$SRC" -D old -p "neodesk-*-macos-x86_64.dmg"
+          gh run download "${{ inputs.desktop_run }}" -R "$SRC" -n neodesk-unsigned-macos-x86_64 -D new
           ls old new
       - name: Service test
         env:
@@ -502,8 +502,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # xcode-27 is the runner image with macOS 27
-        os: [windows-2022, macos-15, xcode-27]
+        # macOS 15 on Intel, where runners are not short; xcode-27 is the
+        # runner image with macOS 27, Apple silicon only
+        os: [windows-2022, macos-15-intel, xcode-27]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
     steps:
@@ -522,6 +523,7 @@ jobs:
         run: |
           set -euo pipefail
           name=neodesk-unsigned-macos-aarch64
+          if [ "$(uname -m)" = x86_64 ]; then name=neodesk-unsigned-macos-x86_64; fi
           if [ "$RUNNER_OS" = Windows ]; then name=neodesk-windows-installers-x86_64; fi
           # A run of one platform has no build for the other system
           if ! gh run download "${{ inputs.desktop_run }}" -R "$SRC" -n "$name" -D new-desktop; then
