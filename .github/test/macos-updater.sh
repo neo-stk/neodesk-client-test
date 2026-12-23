@@ -4,7 +4,8 @@
 # older than the published release of the same version, so on the Beta
 # channel, which takes release candidates and stable releases, the service's
 # own updater (running as root) must find the newest one on GitHub, check it
-# and swap the app by itself after the service starts. With Install updates automatically off it must leave the app alone.
+# and swap the app by itself after the service starts. With Install updates automatically off it must leave the
+# app alone, and an app that doesn't come up after the swap is taken back.
 # Env: NEW_DMG (the dev build), NEW_SRC (source checkout of its commit),
 # TARGET (the release version Beta should reach), OUT, HERE (this folder),
 # MAC_NOTARISED (yes, or auto: check the notarisation of a signed build).
@@ -122,6 +123,30 @@ sleep 120
 check "Beta with automatic updates off keeps the dev build" test "$(bundle_build)" = "$START"
 save_logs off
 
+# Beta, on, with an app that doesn't come up after the swap: the update
+# puts the dev build back (macos-hold-back-update.sh).
+images() { hdiutil info | grep -E '/tmp/\.(rustdesk|neodesk)'; }
+FAILED_UPDATE=/var/root/.rustdeskupdate_failed
+ID_BEFORE="$(sudo -H "$BIN" --get-id 2>/dev/null | tail -n1)"
+hold="$(mktemp -d)"
+sudo bash "$HERE/macos-hold-back-update.sh" "$APP" "$hold/stop" "$hold/seen" &
+set_opt allow-auto-update Y
+restart_service
+for _ in $(seq 1 84); do sudo test -e "$FAILED_UPDATE" && break; sleep 5; done
+rollback_log() { sudo sh -c 'cat /tmp/.rustdeskupdate-root-*/rustdesk_root_update.log' 2>/dev/null; }
+for _ in $(seq 1 36); do rollback_log | grep -q 'Rollback daemon and agents' && break; sleep 5; done
+info "rollback log" "$(rollback_log | tail -n 6 | tr '\n' ' ')"
+check "an app that doesn't come up after the swap makes the update fail" sh -c "sudo test -e '$FAILED_UPDATE' && test -s '$hold/seen'"
+check "the rollback found the old service and agent healthy" sh -c "sudo sh -c 'cat /tmp/.rustdeskupdate-root-*/rustdesk_root_update.log' | grep -q 'verified healthy'"
+touch "$hold/stop"
+check "the rollback brings the dev build back" test "$(bundle_build)" = "$START"
+check "the rolled back app has the same ID" test "$(sudo -H "$BIN" --get-id 2>/dev/null | tail -n1)" = "$ID_BEFORE"
+check "the rollback leaves no backup or failed app" sh -c "! ls -d '$APP'.* 2>/dev/null | grep -q ."
+check "the rollback leaves no image mounted" test -z "$(images)"
+save_logs rollback
+# A failed update waits 30 minutes: as if they had passed
+sudo rm -f "$FAILED_UPDATE"
+
 # Beta, on: the service installs the newest release by itself.
 set_opt allow-auto-update Y
 restart_service
@@ -143,6 +168,7 @@ if [ "$updated" = 1 ]; then
   check "the channel stays Beta" test "$(opt update-channel)" = beta
   check "a setting is kept" test "$(opt updater-test-marker)" = kept
   check "no backup bundle is left" test ! -e "$APP.bak"
+  check "no update image stays mounted" test -z "$(images)"
   # The release it reached may be signed differently from the dev build.
   info "signature after the update" "$(codesign -dvv "$APP" 2>&1 | grep -E '^(Authority|TeamIdentifier|Signature)=' | head -n 3 | tr '\n' ' ')"
   check "the updated app's signature verifies" codesign --verify --deep --strict "$APP"
