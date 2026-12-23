@@ -1648,7 +1648,8 @@ def ua_own_password_report(device_id, password):
     clients send) makes an access-policy row with unattended access off, but
     no administrator saved it: the server says nothing, and the permanent
     password still lets the Viewer in."""
-    token = ua_device_token(device_id)
+    # The app stores it with the first answer after the approval
+    token = wait_for(lambda: ua_device_token(device_id), 120, 3)
     if not check("v: the harness finds the device's token for its own password report", bool(token)):
         return
     status, answer = fetch_json(API + "/api/devices/self/access-policy", method="POST",
