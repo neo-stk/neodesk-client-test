@@ -8,6 +8,9 @@ privacy mode was going off, so E2E_MODE=privacy runs on several Macs (n in the
 matrix); E2E_MODE=plain ends a session without privacy mode. A Mac does one
 round, since it stays locked.
 
+E2E_MODE=session is an ordinary session instead: the web Viewer shows the
+Mac and types into a window there, and a second app fetches a folder.
+
 The app needs the screen and the accessibility permission. A runner has
 nobody to grant them, so they are written into the system's own list, which
 works only where the runner image allows it; the part says so if not.
@@ -15,6 +18,7 @@ works only where the runner image allows it; the part says so if not.
 `e` is console_e2e itself, whose checks, server and helpers this uses.
 """
 
+import hashlib
 import os
 import random
 import re
@@ -29,6 +33,75 @@ HOME = Path("/tmp/nd-caller")
 LOCKED = """import CoreGraphics
 let d = CGSessionCopyCurrentDictionary() as? [String: Any]
 print(d?["CGSSessionScreenIsLocked"] as? Int ?? 0)"""
+
+
+# A window that writes down what is typed into it, and a click at a place
+RECEIVER = """import AppKit
+let out = CommandLine.arguments[1]
+let app = NSApplication.shared; app.setActivationPolicy(.regular)
+let screen = NSScreen.main!.frame
+let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: screen.width, height: screen.height - 60), styleMask: [.titled], backing: .buffered, defer: false)
+let text = NSTextView(frame: window.contentView!.bounds); text.isAutomaticTextReplacementEnabled = false; text.isAutomaticSpellingCorrectionEnabled = false
+window.contentView!.addSubview(text); window.title = "receiver"; window.level = .floating
+window.makeKeyAndOrderFront(nil); window.makeFirstResponder(text); app.activate(ignoringOtherApps: true)
+Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { _ in try? text.string.write(toFile: out, atomically: true, encoding: .utf8) }
+app.run()"""
+CLICK = """import CoreGraphics
+import Foundation
+let at = CGPoint(x: Double(CommandLine.arguments[1])!, y: Double(CommandLine.arguments[2])!)
+for kind in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] { CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: at, mouseButton: .left)!.post(tap: .cghidEventTap); usleep(150000) }"""
+
+
+def tree(folder):
+    return {str(p.relative_to(folder)): hashlib.sha256(p.read_bytes()).hexdigest() if p.is_file() else "folder" for p in folder.rglob("*")} if folder.is_dir() else {}
+
+
+def ordinary_session(e, device_id, password, env, host_log):
+    """The screen and the keyboard with the web Viewer, files with the app."""
+    for name, source in (("receiver", RECEIVER), ("click", CLICK)):
+        (e.WORK / f"{name}.swift").write_text(source, encoding="utf-8")
+        code, out = e.run(["swiftc", "-o", str(e.WORK / name), str(e.WORK / f"{name}.swift")], 240)
+        e.check(f"m: the lab's {name} is built", code == 0, out.strip()[-300:])
+    typed, words = e.WORK / "typed.txt", "neodesk types 1234"
+    receiver = subprocess.Popen([str(e.WORK / "receiver"), str(typed)])
+    try:
+        time.sleep(3)
+        os.environ["VIEWER_TYPE"] = words
+        report = e.viewer_session(device_id, password, "mac")
+        e.check("m: a session shows the Mac's screen", bool(report.get("frame")), report.get("notes", [])[-3:])
+        got = typed.read_text(encoding="utf-8") if typed.exists() else ""
+        e.check("m: what the caller types arrives on the Mac", words in got, repr(got)[:200])
+    finally:
+        os.environ.pop("VIEWER_TYPE", None)
+        receiver.kill()
+    source = Path.home() / "!in"
+    (source / "tief ü").mkdir(parents=True, exist_ok=True)
+    (source / "eins ä.txt").write_text("eins", encoding="utf-8")
+    (source / "tief ü" / "bild.bin").write_bytes(os.urandom(1500000))
+    HOME.mkdir(parents=True, exist_ok=True)
+    caller = subprocess.Popen([str(BIN), "--file-transfer", device_id, "--password", password], env={**env, "HOME": str(HOME)},
+                              stdout=(e.OUT / "mac-caller.log").open("ab"), stderr=subprocess.STDOUT)
+    try:
+        def window():
+            _, out = e.run(["swift", str(e.HERE / "windows.swift"), "neodesk"], 90)
+            return next((line for line in out.splitlines() if "File transfer" in line or "layer=0" in line and str(caller.pid) in line), None)
+        place = e.wait_for(window, 60, 3)
+        time.sleep(8)
+        place = window() or place
+        e.info("m: the file window", place)
+        e.run(["screencapture", "-x", str(e.OUT / "mac-files.png")], 30)
+        at = re.search(r"(-?\d+)[ ,]+(-?\d+)[ ,]+(\d+)[ x,]+(\d+)\D*$", place or "")
+        if e.check("m: the file window opens", bool(at), place):
+            x, y = int(at[1]), int(at[2])
+            # The first row of the other computer's folder, then Receive
+            for dx, dy in ((680, 266), (555, 204)):
+                e.run([str(e.WORK / "click"), str(x + dx), str(y + dy)], 20)
+                time.sleep(1)
+            e.wait_for(lambda: tree(HOME / "!in") == tree(source), 40, 2)
+            e.run(["screencapture", "-x", str(e.OUT / "mac-files-received.png")], 30)
+            e.check("m: a folder arrives from the Mac", tree(HOME / "!in") == tree(source), f"{sorted(tree(HOME / '!in'))} of {sorted(tree(source))}")
+    finally:
+        caller.kill()
 
 
 def app(e, *args):
@@ -89,6 +162,13 @@ def main(e, c):
     locked = lambda: e.run([str(e.WORK / "locked")], 20)[1].strip().endswith("1")  # noqa: E731
     host_log = lambda: "".join(p.read_text(encoding="utf-8", errors="replace") for p in (Path.home() / "Library/Logs").glob("NeoDesk*/**/*.log"))  # noqa: E731
 
+    if e.MODE == "session":
+        try:
+            ordinary_session(e, device_id, password, env, host_log)
+        finally:
+            host.kill()
+            e.run(["pkill", "-f", "NeoDesk Desktop"], 30)
+        return
     privacy = e.MODE != "plain"
     peers = next((HOME / "Library/Preferences").glob("*eo[dD]esk*"), HOME / "Library/Preferences/sk.neode.NeoDesk-Desktop") / "peers"
     peers.mkdir(parents=True, exist_ok=True)

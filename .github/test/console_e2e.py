@@ -57,6 +57,8 @@ main (test repo only). One part per job:
                    mode (E2E_MODE=privacy) or without it (plain) and Lock
                    after session end: the screen is locked when the session
                    ends (mac_session.py)
+                   E2E_MODE=session: the web Viewer shows the Mac and types
+                   there, and the app fetches a folder from it
     mac-pair       the Companion's app copied to /Applications, joined
                    without a token, approved from the console
     win-update     a generic Companion of COMPANION_TAG installed with its
