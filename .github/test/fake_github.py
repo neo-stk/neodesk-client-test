@@ -13,6 +13,10 @@ and this serves them the way GitHub does.
 make-cert wrote: ca.pem (to trust), server.pem and server.key (for
 api.github.com and github.com). Every request is a line in <dir>/requests.log.
 
+The organization has two names: servers up to 4.0.0 ask for neodeskapp,
+newer ones for neo-stk. A folder under either name answers both, with the
+files' addresses under the name the server asked for.
+
 With an upstream address (the real api.github.com's, looked up before the
 hosts file led the name here), every request for a repository that has no
 releases in <root>, and every request that is not about releases, goes on
@@ -105,6 +109,8 @@ class Upstream(http.client.HTTPSConnection):
 # Headers that belong to one connection, not to the request or answer.
 HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer",
        "transfer-encoding", "upgrade", "host", "accept-encoding", "content-length"}
+ORGANIZATION = ("neo-stk", "neodeskapp")
+FILE_ADDRESS = re.compile(r"^https://github\.com/[^/]+/[^/]+/releases/download/")
 ARTIFACTS = re.compile(r"^/repos/[^/]+/[^/]+/actions/runs/\d+/artifacts$")
 
 
@@ -119,12 +125,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
         with self.lock, self.log_file.open("a", encoding="utf-8") as f:
             f.write(f"{self.headers.get('Host', '')} {fmt % args} auth={'yes' if self.headers.get('Authorization') else 'no'}\n")
 
+    def folder(self, owner, repo):
+        """Where the releases of a repository are, under the name asked for
+        or the organization's other one."""
+        names = [owner, *ORGANIZATION] if owner in ORGANIZATION else [owner]
+        return next((self.root / n / repo for n in names if (self.root / n / repo).is_dir()), self.root / owner / repo)
+
     def releases(self, owner, repo):
-        folder = self.root / owner / repo
+        folder = self.folder(owner, repo)
         out = []
         if folder.is_dir():
             for f in folder.glob("*.json"):
-                out.append(json.loads(f.read_text(encoding="utf-8")))
+                release = json.loads(f.read_text(encoding="utf-8"))
+                for asset in release.get("assets", []):
+                    asset["browser_download_url"] = FILE_ADDRESS.sub(
+                        f"https://github.com/{owner}/{repo}/releases/download/", asset.get("browser_download_url", ""))
+                out.append(release)
         out.sort(key=lambda r: r.get("published_at") or r.get("created_at") or "", reverse=True)
         return out
 
@@ -213,7 +229,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         return self.send_json(200, r)
                 return self.send_json(404, {"message": "Not Found"})
         if len(parts) == 6 and parts[2] == "releases" and parts[3] == "download":
-            file = self.root / parts[0] / parts[1] / parts[4] / parts[5]
+            file = self.folder(parts[0], parts[1]) / parts[4] / parts[5]
             if ".." not in parts and file.is_file():
                 size = file.stat().st_size
                 self.send_response(200)
@@ -230,9 +246,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         """Whether this serves the request itself: the releases of a
         repository it has releases of, and their files."""
         if len(parts) >= 4 and parts[0] == "repos" and parts[3] == "releases":
-            return (self.root / parts[1] / parts[2]).is_dir()
+            return self.folder(parts[1], parts[2]).is_dir()
         if len(parts) == 6 and parts[2] == "releases" and parts[3] == "download":
-            return ".." not in parts and (self.root / parts[0] / parts[1] / parts[4] / parts[5]).is_file()
+            return ".." not in parts and (self.folder(parts[0], parts[1]) / parts[4] / parts[5]).is_file()
         return False
 
 
