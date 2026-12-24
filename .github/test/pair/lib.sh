@@ -24,4 +24,3 @@ more(){ x "MOREX=$MOREX; w=\$(xdotool search --onlyvisible --name 'Remote contro
 # the called side runs its session window only while somebody is in
 lin_in(){ for _ in $(seq 20); do pgrep -f -- 'neodesk.* --cm' >/dev/null && { rec "PASS $1: the session is open on Linux"; return; }; sleep 1; done; rec "FAIL $1: no session on Linux"; }
 win_in(){ for _ in $(seq 6); do w procs | grep -q -- '--cm' && { rec "PASS $1: the session is open on Windows"; return; }; sleep 2; done; rec "FAIL $1: no session on Windows"; }
-wpull(){ (cd /mnt/c/t; timeout 75 powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File 'C:\t\wl\pull.ps1' "$1" </dev/null 2>&1 | tr -d '\r' | head -c 600); }

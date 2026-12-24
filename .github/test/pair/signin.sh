@@ -14,7 +14,7 @@ auto-login = 'Y'"
  locked && rec "PASS Windows shows its lock screen" || rec "FAIL Windows doesn't lock"
  bgl "neodesk --connect $WID --password $P"; for _ in $(seq 25); do sleep 2; locked || break; done; shot auto-login
  locked && rec "FAIL auto login: Windows is still locked" || rec "PASS auto login unlocks Windows"; lend
- if locked; then rec "INFO the rest needs an open desktop"; exit 1; fi
+ if locked; then rec "INFO the rest needs an open desktop"; return; fi
  grep -rlF "$PW" /home/lab/.local/share/logs 2>/dev/null | grep -q . && rec "FAIL the caller's log holds the password" || rec "PASS the caller's log doesn't hold the password"
  grep -rlF "$PW" "/mnt/c/ProgramData/NeoDesk Desktop" 2>/dev/null | grep -q . && rec "FAIL a log on Windows holds the password" || rec "PASS no log on Windows holds the password"
  saved "privacy_mode = true"
