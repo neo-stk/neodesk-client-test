@@ -216,6 +216,7 @@ def main(e, c, device_id, set_option, set_password):
     with e.section("z: a device password from the console"):
         status, answer = c.json("PUT", f"/api/devices/{device_id}/password", {"generate": True})
         e.info("z: the console sets a password", f"HTTP {status} {sorted(answer)}")
-        taken = e.wait_for(lambda: c.json("GET", f"/api/devices/{device_id}/password")[1].get("state") == "applied", 120, 3)
+        # Delivered with one sealed message and confirmed with a later one, each up to a minute and a half away
+        taken = e.wait_for(lambda: c.json("GET", f"/api/devices/{device_id}/password")[1].get("state") == "applied", 300, 3)
         shown = c.json("GET", f"/api/devices/{device_id}/password")[1]
         e.check("z: the computer took the password the console set", bool(taken), json.dumps(shown)[:400])
