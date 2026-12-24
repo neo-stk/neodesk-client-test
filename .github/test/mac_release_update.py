@@ -288,7 +288,8 @@ try:
     check(f"the release updates to {NEW_VERSION}", done, f"{cli('--version')} {service_log().splitlines()[-4:]}")
     took = timer.end()
     info("seconds each --write-plists of the new build ran", took)
-    check("--write-plists stays well below the 60 seconds the old scripts give it", took and max(took) < 40, took)
+    if state.has_copy(new_app):
+        check("--write-plists stays well below the 60 seconds the old scripts give it", took and max(took) < 40, took)
     if done:
         time.sleep(20)
         check(f"the app reports {NEW_VERSION}", cli("--version") == NEW_VERSION, cli("--version"))

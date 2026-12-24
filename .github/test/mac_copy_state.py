@@ -93,11 +93,12 @@ class PlistTimer:
 
     def watch(self):
         while not self.stop.is_set():
-            _, out = sh("pgrep", "-f", "/Contents/MacOS/service --write-plists$")
-            for pid in out.split():
+            # ps shows the arguments of root's processes, pgrep may not
+            _, out = sh("ps", "-axo", "pid=,command=")
+            for pid in re.findall(r"^\s*(\d+) /.*/Contents/MacOS/service --write-plists\s*$", out, re.M):
                 first, _ = self.runs.get(pid, (time.monotonic(), 0))
                 self.runs[pid] = (first, time.monotonic())
-            time.sleep(0.2)
+            time.sleep(0.05)
 
     def end(self):
         self.stop.set()
