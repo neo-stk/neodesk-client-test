@@ -19,7 +19,7 @@ on:
         description: "updater, Windows: a run of the Desktop release workflow with a newer build than desktop_run, the update the app takes (empty: the newest published release). mac-release-update: the runs, one per kind of Mac, whose version is above the newest published release"
         default: ""
       mac_old_run:
-        description: "mac-release-update: a run of the Desktop release workflow whose service runs from a copy, to update from instead of the newest published release (kind trial)"
+        description: "mac-release-update: a run of the Desktop release workflow whose service runs from a copy, to update from instead of the newest published release (kinds trial and lost; the same run as in desktop_run_next: that build, repacked as the next version)"
         default: ""
       mac_matrix:
         description: "mac-release-update: the Macs and kinds to run, as a JSON list"

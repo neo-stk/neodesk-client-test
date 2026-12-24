@@ -10,6 +10,7 @@ gets the stand-in's key in place of the release key and is signed ad hoc for
 it; the build it updates to keeps its own signature.
 KIND=trial: as silent, without the faults, and OLD_DMG is a build whose service
 runs from a copy already: the new version goes on trial.
+KIND=lost: the same, and the new version's service ends again and again.
 KIND=password: the released app as it is, with its own privileged script, and
 then the new build's script (by_itself). The password goes into macOS' own dialog; when that takes
 no typing, the runner lets the request through without it.
@@ -197,7 +198,7 @@ def silent(old, identity):
     server, served, requests = SERVER
     restart = lambda: sh("sudo", "launchctl", "kickstart", "-k", LABEL)  # noqa: E731
     cli("--option", "update-channel", "beta")
-    if KIND == "trial":
+    if KIND in ("trial", "lost"):
         cli("--option", "allow-auto-update", "Y")
         restart()
         return 600
@@ -317,7 +318,7 @@ def by_itself(new, identity):
 
 OUT.mkdir(parents=True, exist_ok=True)
 key = WORK / "key"
-AGAIN = KIND == "trial" and OLD_DMG.name == NEW_DMG.name
+AGAIN = KIND in ("trial", "lost") and OLD_DMG.name == NEW_DMG.name
 if AGAIN:
     next_version()
 check("the build is above the release", NEW_VERSION.split("-")[0] != re.search(r"\d+\.\d+\.\d+", OLD_DMG.name).group(0), f"{OLD_DMG.name} / {NEW_VERSION}")
@@ -354,7 +355,11 @@ try:
         # The repacked build takes itself for the old one and would update again
         state.on_trial(check, info, "after the update", NAME, DAEMON, old_service, service_log,
                        lambda: AGAIN and cli("--option", "allow-auto-update", "N"))
-    if done:
+    if done and KIND == "lost":
+        state.loses_trial(check, info, "a lost trial", NAME, DAEMON, old_service, service_log)
+        check("a lost trial: the background service runs", wait_for(service_running, 60))
+        check("a lost trial: the app keeps its ID", device_id() == identity)
+    elif done:
         time.sleep(20)
         reports = re.sub(r"-macos-.*", "", OLD_DMG.name.removeprefix("neodesk-")) if AGAIN else NEW_VERSION
         check(f"the app reports {reports}", cli("--version") == reports, cli("--version"))

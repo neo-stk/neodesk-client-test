@@ -145,6 +145,38 @@ def on_trial(check, info, prefix, name, daemon, old_service, log, waited=lambda:
     check(f"{prefix}: the silent update doesn't wait any more", len(said(waits, 0)) == before, log().splitlines()[-4:])
 
 
+def loses_trial(check, info, prefix, name, daemon, old_service, log):
+    """The service of a new version ends again and again during its trial: at
+    the fourth start the one before runs again, and no update is tried for a
+    day."""
+    folder = copy_folder(name)
+    program, starter = f"{folder / name}.app/Contents/MacOS/service", folder.parent / "service"
+    digest = lambda path: sh("sudo", "shasum", "-a", "256", path)[1].split(" ")[0]  # noqa: E731
+    pids = lambda: [p.split()[0] for p in processes(name) if p.split(None, 2)[2] == program]  # noqa: E731
+    check(f"{prefix}: the new version is on trial and the one before is kept", beside_copy(name) == [f".{name}.before", ".trial"], beside_copy(name))
+    check(f"{prefix}: the new version runs", digest(program) != old_service and len(pids()) == 1, pids())
+    ended = 0
+    while ".trial" in beside_copy(name) and ended < 6:
+        now, until = pids(), time.monotonic() + 40
+        for pid in now:
+            sh("sudo", "kill", "-9", pid)
+        ended += 1
+        while (not pids() or pids() == now) and time.monotonic() < until:
+            time.sleep(0.5)
+        time.sleep(3)
+    check(f"{prefix}: after three ends the one before is back", ended == 3 and beside_copy(name) == [".refused"], f"{ended} ends, {beside_copy(name)}")
+    check(f"{prefix}: the version before runs", digest(program) == old_service == digest(starter), f"{old_service} {digest(program)} {digest(starter)}")
+    first = pids()
+    until, said = time.monotonic() + 150, []
+    while not said and time.monotonic() < until:
+        said = [line for line in log().splitlines() if "The last new version did not run well, no new try today." in line]
+        time.sleep(5)
+    check(f"{prefix}: no new try today", said, log().splitlines()[-4:])
+    time.sleep(100)
+    check(f"{prefix}: the version before runs on", len(first) == 1 and pids() == first and digest(program) == old_service, f"{first} {pids()}")
+    check(f"{prefix}: launchd still starts the service from the copy", started_by(daemon) == [str(starter), "--start", program], started_by(daemon))
+
+
 def after_way_back(check, info, prefix, name, daemon, agent):
     """A release from before the copy came back: launchd starts it from
     /Applications, and nothing runs from a copy the update made."""
