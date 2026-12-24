@@ -11,6 +11,7 @@ import hashlib
 import http.cookiejar
 import json
 import os
+import re
 import secrets
 import ssl
 import subprocess
@@ -156,7 +157,7 @@ class Relay:
         # No timeout: a terminal is silent until somebody types
         self.ws = websocket.create_connection("wss" + BASE[5:] + answer["browser_url"], sslopt={"cert_reqs": ssl.CERT_NONE, "check_hostname": False}, timeout=20, origin=BASE)
         self.ws.settimeout(None)
-        self.text, self.ended = "", ""
+        self.text, self.ended, self.frames, self.acks = "", "", [], None
         threading.Thread(target=self._read, daemon=True).start()
 
     def _read(self):
@@ -164,6 +165,9 @@ class Relay:
             while True:
                 _, data = self.ws.recv_data()
                 self.text += data.decode("utf-8", "replace")
+                self.frames.append(data)
+                if self.acks and data[:1] == b"\0":  # the browser acknowledges a file's pieces
+                    self.ws.send(json.dumps({"action": "downloadack", "reqid": self.acks}))
         except Exception as e:  # the socket closed
             self.ended = repr(e)
 
@@ -175,6 +179,14 @@ class Relay:
 
     def close(self):
         self.ws.close()
+
+
+def message(frame):
+    """A frame as the JSON message it is, {} for a file's piece"""
+    try:
+        return json.loads(frame) if frame[:1] == b"{" else {}
+    except ValueError:
+        return {}
 
 
 def desktop(device):
@@ -296,7 +308,7 @@ def main():
         record("INFO", "processes", subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True).stdout.replace("\n", " | "))
         time.sleep(3)
         terminal.ws.send_binary(b"mode con\r")
-        got = wait_for(lambda: "101" in terminal.text, 20, 0.2)
+        got = wait_for(lambda: re.search(r"Columns:\s+101\b", terminal.text), 20, 0.2)
         check("the terminal opens and answers", prompt and "mode con" in terminal.text, repr(terminal.text[-400:]) + terminal.ended)
         check("the terminal has the window's size", got, "")
         check("the size is no input", "ctrlChannel" not in terminal.text)
@@ -314,18 +326,38 @@ def main():
 
     try:
         (WORK / "share").mkdir(exist_ok=True)
-        content = secrets.token_hex(3000)
-        (WORK / "share" / "one ä.txt").write_text(content)
+        (WORK / "share" / "a.folder").mkdir(exist_ok=True)
+        # Bytes that could be taken for a message or a marker
+        content = b"\x00{\x01" * 200_000
+        (WORK / "share" / "one ä.bin").write_bytes(content)
         files = Relay(console, device, "files")
         files.start("5")
         time.sleep(1.5)
-        files.text = ""
-        files.ws.send_binary(json.dumps({"action": "ls", "reqid": 1, "path": str(WORK / "share")}).encode())
-        listed = wait_for(lambda: '"action":"ls"' in files.text.replace(" ", ""), 20, 0.2)
-        check("the files are listed", listed and "one ä.txt" in files.text, repr(files.text[-300:]) + files.ended)
-        files.text = ""
-        files.ws.send_binary(json.dumps({"action": "download", "reqid": 2, "path": str(WORK / "share" / "one ä.txt")}).encode())
-        check("a file comes over whole", wait_for(lambda: content in files.text, 20, 0.2), f"{len(files.text)} of {len(content)} {files.ended}")
+
+        def ask(**request):
+            files.ws.send(json.dumps(request))
+
+        def answer(action):
+            return wait_for(lambda: next((m for m in map(message, files.frames) if m.get("action") == action), None), 30, 0.1)
+
+        ask(action="ls", reqid=1, path=str(WORK / "share"))
+        kinds = {e["n"]: e.get("t") for e in (answer("ls") or {}).get("dir", [])}
+        check("the files and folders are listed", kinds == {"a.folder": 2, "one ä.bin": 3}, kinds)
+        files.acks = 2
+        ask(action="download", reqid=2, path=str(WORK / "share" / "one ä.bin"))
+        done = answer("downloaddone")
+        came = b"".join(f[1:] for f in files.frames if f[:1] == b"\0")
+        check("a file comes over whole", done and came == content, f"{len(came)} of {len(content)} {files.ended}")
+        ask(action="upload", reqid=3, path=str(WORK / "share" / "sent ä.bin"))
+        for n in range(0, len(content), 65536):
+            files.frames.clear()
+            files.ws.send_binary(b"\0" + content[n:n + 65536])
+            if not answer("uploadack"):
+                break
+        ask(action="uploaddone", reqid=3)
+        done = answer("uploaddone")
+        sent = WORK / "share" / "sent ä.bin"
+        check("a file goes over whole", done and sent.read_bytes() == content, done)
         files.close()
     except Exception as e:
         check("the files are listed", False, repr(e))
