@@ -1,0 +1,11 @@
+#!/bin/bash
+# stand-in: one active X11 desktop session of "lab" on seat0
+case "$1" in
+ list-sessions|"") echo "SESSION  UID USER SEAT  TTY"; echo "     c1 1001 lab  seat0 -"; exit 0;;
+ show-session|session-status) ;;
+ *) exit 0;;
+esac
+declare -A V=([Id]=c1 [User]=1001 [Name]=lab [Class]=user [State]=active [Active]=yes [Remote]=no [Seat]=seat0 [Type]=x11 [Display]=:0 [TTY]= [Desktop]= [LockedHint]=no [VTNr]=7 [Leader]=1)
+val=0; ps=(); a=("$@"); for((i=1;i<${#a[@]};i++)); do case "${a[i]}" in --value) val=1;; -p) ps+=("${a[++i]}");; -p*) ps+=("${a[i]#-p}");; --property=*) ps+=("${a[i]#--property=}");; esac; done
+[ ${#ps[@]} = 0 ] && ps=("${!V[@]}")
+for p in "${ps[@]}"; do for q in ${p//,/ }; do [ $val = 1 ] && echo "${V[$q]}" || echo "$q=${V[$q]}"; done; done

@@ -37,9 +37,28 @@ main (test repo only). One part per job:
                    server's unattended access rule, who may talk to its
                    sockets, a terminal in the session and none at the
                    login screen
+    linux-login    Desktop on Linux while nobody is signed in: a session
+                   gets the screen, but no files and no terminal, a fleet
+                   task waits; auto login at the login screen, and nothing
+                   typed into an open desktop (signin_screen.py)
+    linux-session  Desktop on Linux as its service runs it: a session that
+                   starts after the app's first minute stays up, its window
+                   and the whiteboard with it, and a request can be accepted
+                   (session_window.py)
+    linux-sealing, win-sealing
+                   what Desktop sends its server, seen by a proxy on the
+                   way: the format of the seal, what can be read next to
+                   it, and audit records that wait while the server's key
+                   can't be had (sealing.py)
     linux-pair     the Companion's Linux files put in place by hand, joined
                    without a token, approved from the console
     mac            quick support from the link's disk image
+    mac-session    Desktop on a Mac called from the same Mac with privacy
+                   mode (E2E_MODE=privacy) or without it (plain) and Lock
+                   after session end: the screen is locked when the session
+                   ends (mac_session.py)
+                   E2E_MODE=session: the web Viewer shows the Mac and types
+                   there, and the app fetches a folder from it
     mac-pair       the Companion's app copied to /Applications, joined
                    without a token, approved from the console
     win-update     a generic Companion of COMPANION_TAG installed with its
@@ -3515,9 +3534,18 @@ def linux_terminal(device_id, password, test):
         caller.wait(30)
 
 
-def linux_desktop(c):
+def build_under_test(version):
+    """An installed app updates itself to the published release when it can
+    reach it, and the rest of the part would test that one."""
+    if MODE.startswith("old"):  # the released version, on purpose
+        info("the installed app is the released one", version)
+        return
+    check("the installed app is the build under test, no published release", "-dev." in version, version)
+
+
+def linux_desktop_ready(c):
     """x: NeoDesk Desktop as it runs for a signed-in person on Linux
-    (neodeskapp/neodesk#1043, #1143)."""
+    (neodeskapp/neodesk#1043): its ID once it is online."""
     deb = next(iter(sorted(p for p in Path(os.environ.get("RUN_DESKTOP", "run-desktop")).rglob("neodesk-*.deb") if p.is_file())), None)
     if not check("x: the Desktop build's deb is there", bool(deb), deb):
         return
@@ -3541,6 +3569,14 @@ def linux_desktop(c):
     check("x: Desktop heartbeats: online with its own version", bool(beats), f"{version} {short(peer(device_id), ('id', 'live_online', 'version', 'last_online'))}")
     check("x: Desktop keeps its settings in the person's own folder",
           sh(f"sudo sh -c 'ls /home/{LINUX_PERSON}/.config/neodesk*/*2.toml'")[0] == 0)
+    return device_id
+
+
+def linux_desktop(c):
+    """The parts with Desktop on Linux (neodeskapp/neodesk#1017, #1143)."""
+    device_id = linux_desktop_ready(c)
+    if not device_id:
+        return
     linux_app("--option", "nd-audit-file", "Y")
     held = {}
 
@@ -5771,6 +5807,67 @@ def fleet_scripts(c, device_id):
     check(f"y: the large script's result arrives with the last {SCRIPT_OUTPUT} bytes of its 100 kB",
           run.get("exit_code") == 0 and len(output) == SCRIPT_OUTPUT and output.endswith("aaaTHE-END"),
           f"{run.get('status')} exit {run.get('exit_code')} {len(output)} bytes, ends {output[-20:]!r} after {after:.0f} s")
+
+
+def fleet_files(c, device_id):
+    """y: file tasks of a service with full rights. A file goes into folders
+    the task makes on the way and through an administrator's link. Through a
+    link in a folder other people write to it goes nowhere, and the task
+    says why."""
+    source = HERE / "ipc_probe.py"
+    url = f"https://raw.githubusercontent.com/{os.environ.get('GITHUB_REPOSITORY', 'neo-stk/neodesk-client-test')}/{os.environ.get('GITHUB_SHA', 'main')}/.github/test/{source.name}"
+    want = fetch(url)[2]
+    if not check("y: the file to copy can be had", bool(want), url):
+        return
+    if WINDOWS:
+        base = Path(r"C:\nd-e2e-files")
+        out = ps(f"New-Item -ItemType Directory -Force '{base}', '{base}\\real', '{base}\\secret', '{base}\\open' | Out-Null; "
+                 f"icacls '{base}' /inheritance:r /grant '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null; "
+                 f"icacls '{base}\\open' /grant '*S-1-5-32-545:(OI)(CI)M' | Out-Null; "
+                 f"New-Item -ItemType Junction -Path '{base}\\link' -Target '{base}\\real' | Out-Null; New-Item -ItemType Junction -Path '{base}\\open\\drop' -Target '{base}\\secret' | Out-Null; "
+                 # An administrators' link is one the group owns, not the account that made it
+                 f"$o = {{ '{base}', '{base}\\link' | ForEach-Object {{ (Get-Acl $_).Owner }} }}; $was = & $o; "
+                 f"icacls '{base}' /setowner '*S-1-5-32-544' | Out-Null; icacls '{base}\\link' /setowner '*S-1-5-32-544' /L | Out-Null; "
+                 f"\"owners before: $($was -join ', '), now: $((& $o) -join ', ')\"; (Get-ChildItem '{base}' -Recurse).FullName", 60)
+    else:
+        base = Path("/opt/nd-e2e-files")
+        _, out = sh("sudo useradd -m -k /var/empty ndlinker 2>/dev/null; "
+                    f"sudo mkdir -p {base}/real {base}/secret {base}/open && sudo chmod 755 {base} {base}/real {base}/secret {base}/open && sudo ln -sfn {base}/real {base}/link && sudo chown ndlinker {base}/open && "
+                    f"sudo -u ndlinker ln -sfn {base}/secret {base}/open/drop && sudo find {base} -ls")
+    info("y: the folders", out.strip()[-600:])
+
+    def deploy(name, target):
+        spec = {"url": url, "path": str(target), "sha256": hashlib.sha256(want).hexdigest()}
+        status, answer = c.json("POST", "/api/panel/fleet/tasks", {"name": f"E2E file {name}", "type": "file_deploy", "targets": device_id, "schedule_type": "immediate",
+                                                                   "schedule_value": "", "script": json.dumps(spec), "retries": 0, "timeout_seconds": 60})
+        task = answer.get("id")
+        if not check(f"y: the console takes the file task ({name})", status == 201 and bool(task), f"HTTP {status} {json.dumps(answer)[:200]}"):
+            return {}
+        def ended():
+            run_ = next(iter(c.json("GET", f"/api/panel/fleet/tasks/{task}/output")[1].get("runs") or []), {})
+            return run_ if run_.get("status") not in (None, "pending", "queued", "running", "sent") else None
+        return wait_for(ended, 180, 3) or {}
+
+    def content(path):
+        if WINDOWS:
+            return Path(path).read_bytes() if Path(path).exists() else None
+        code, data = run(["sudo", "base64", "-w0", str(path)], 30)
+        return base64.b64decode(data.strip()) if code == 0 else None
+
+    target = base / "made" / "on the way" / "file ü.txt"
+    ended = deploy("into new folders", target)
+    check("y: a file goes into folders the task makes", content(target) == want, short_run(ended))
+    ended = deploy("through an administrator's link", base / "link" / "file.txt")
+    check("y: an administrator's link is followed", content(base / "real" / "file.txt") == want, short_run(ended))
+    ended = deploy("through somebody's link", base / "open" / "drop" / "file.txt")
+    check("y: a link in a folder other people write to is not followed", content(base / "secret" / "file.txt") is None, short_run(ended))
+    check("y: that task fails and says why", ended.get("exit_code") != 0 and ended.get("status") not in ("success", "completed") and "link" in json.dumps(ended).lower(), short_run(ended))
+    left = ps(f"(Get-ChildItem '{base}' -Recurse -Force -Filter '.neodesk-*').FullName", 30) if WINDOWS else sh(f"sudo find {base} -name '.neodesk-*'")[1]
+    check("y: no half file is left over", not left.strip(), left.strip())
+
+
+def short_run(run_):
+    return json.dumps({k: run_.get(k) for k in ("status", "exit_code", "output", "error", "message", "code") if run_.get(k) not in (None, "")})[:400]
 
 
 def fleet_output(c, task_id):
@@ -8402,6 +8499,45 @@ def main():
             info("processes at the end", processes())
             server.stop()
         return summary()
+    if PART == "mac-session":
+        import mac_session
+        server = Server(new_binary, "new")
+        server.start()
+        try:
+            mac_session.main(sys.modules[__name__], sign_in("new"))
+        finally:
+            keep_app_logs()
+            server.stop()
+        return summary()
+    if PART in ("linux-sealing", "linux-login", "linux-session", "win-sealing"):
+        server = Server(new_binary, "new")
+        server.start()
+        try:
+            c = sign_in("new")
+            if PART == "win-sealing":
+                import sealing
+                folder, device_id = win_desktop_join(c, make_invite(c, "E2E reception"))
+                build_under_test(cli(folder, "--version") if folder else "")
+                if device_id:
+                    sealing.main(sys.modules[__name__], c, device_id, lambda name, value: cli(folder, "--option", name, value), lambda value: cli(folder, "--password", value))
+            else:
+                device_id = linux_desktop_ready(c)
+                build_under_test(linux_app("--version"))
+                if device_id and PART == "linux-sealing":
+                    import sealing
+                    sealing.main(sys.modules[__name__], c, device_id, lambda name, value: linux_app("--option", name, value), lambda value: linux_app("--password", value))
+                elif device_id:
+                    import session_window
+                    import signin_screen
+                    password = f"Nd-e2e-{random.randrange(10**6, 10**7)}"
+                    linux_app("--password", password)
+                    (session_window if PART == "linux-session" else signin_screen).main(sys.modules[__name__], c, device_id, password)
+        finally:
+            keep_app_logs()
+            if WINDOWS:
+                info("processes at the end", processes())
+            server.stop()
+        return summary()
     if PART == "win-rdp":
         # Its server would fetch the newest Companion release and offer it
         # to the one under test; the job puts the hosts file back
@@ -8522,6 +8658,8 @@ def main():
             if device_id:
                 with section("y: scripts and their results (neodeskapp/neodesk#731)"):
                     fleet_scripts(c, device_id)
+                with section("y: a file goes only where an administrator's path leads (neodesk-client#406)"):
+                    fleet_files(c, device_id)
                 win_disk_and_usage_rules(c, device_id, "NeoDesk Headless")
         elif PART == "linux-rules":
             device_id = None
@@ -8530,6 +8668,8 @@ def main():
             if device_id:
                 with section("y: scripts and their results (neodeskapp/neodesk#731)"):
                     fleet_scripts(c, device_id)
+                with section("y: a file goes only where an administrator's path leads (neodesk-client#406)"):
+                    fleet_files(c, device_id)
                 linux_disk_and_usage_rules(c, device_id)
         elif PART == "linux-wazuh":
             device_id = None

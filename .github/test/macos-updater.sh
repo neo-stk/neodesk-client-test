@@ -136,10 +136,12 @@ sudo bash "$HERE/macos-hold-back-update.sh" "$APP" "$hold/stop" "$hold/seen" &
 set_opt allow-auto-update Y
 restart_service
 for _ in $(seq 1 84); do failed_update >/dev/null && break; sleep 5; done
+# Up to 1.6.1 the note is an empty file
+noted_and_held() { failed_update && test -s "$hold/seen"; }
 rollback_log() { failed_update; sudo sh -c 'cat /tmp/.rustdeskupdate-root-*/rustdesk_root_update.log' 2>/dev/null; }
 for _ in $(seq 1 36); do rollback_log | grep -q 'Rollback daemon and agents' && break; sleep 5; done
 info "rollback log" "$(rollback_log | tail -n 6 | tr '\n' ' ')"
-check "an app that doesn't come up after the swap makes the update fail" test -n "$(failed_update)" -a -s "$hold/seen"
+check "an app that doesn't come up after the swap makes the update fail" noted_and_held
 check "the rollback found the old service and agent healthy" test -n "$(rollback_log | grep 'verified healthy')"
 touch "$hold/stop"
 check "the rollback brings the dev build back" test "$(bundle_build)" = "$START"
