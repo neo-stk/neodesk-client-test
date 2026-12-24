@@ -14,6 +14,7 @@ import random
 import re
 import subprocess
 import time
+from pathlib import Path
 
 APP = "/usr/share/neodesk/neodesk"
 # The app's own logs: the person's, the login screen's and the caller's
@@ -102,7 +103,9 @@ def main(e, c, device_id, password):
     caller(e, screen, "--connect", device_id, password, lambda: logged(e, opened) > sessions, 60, 12)
     e.check("l: a session with auto login reaches the open desktop", logged(e, opened) > sessions, logged(e, opened) - sessions)
     e.check("l: the caller had a password to type and left it", logged(e, "Auto login skipped, the device is at an open desktop") > 0)
-    e.check("l: nothing is typed into the open desktop", typed() == keys, f"{typed() - keys} keys")
+    # Lock after session end presses Super+L there once the session is over
+    names = re.findall(r"KeyPress event.*?keysym 0x[0-9a-f]+, (\w+)", Path("/tmp/nd-keys.txt").read_text(encoding="utf-8", errors="replace"), re.S)[keys:]
+    e.check("l: nothing is typed into the open desktop but the lock at the end", names in ([], ["Super_L", "l"], ["Super_L", "L"]), names if len(names) < 4 else f"{len(names)} keys")
 
     # The login window offers whoever signed in there last; without anybody
     # it's an account of the runner's
