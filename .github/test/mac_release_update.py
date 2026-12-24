@@ -299,7 +299,7 @@ try:
         code, out = sh("codesign", "--verify", "--deep", "--strict", APP, timeout=300)
         check("the updated app's signature verifies", code == 0, out[-300:])
         if state.has_copy(new_app):
-            state.after_update(check, info, "after the update", NAME, DAEMON, AGENT)
+            state.after_update(check, info, "after the update", NAME, DAEMON, AGENT, settle=KIND == "password")
         else:
             info("this build's service runs from /Applications", state.started_by(DAEMON))
 finally:

@@ -39,9 +39,10 @@ def processes(name):
     return [line.strip() for line in out.splitlines() if f"{name}.app/Contents/MacOS/" in line and "sudo " not in line]
 
 
-def after_update(check, info, prefix, name, daemon, agent):
+def after_update(check, info, prefix, name, daemon, agent, settle=False):
     """The service runs from the copy, the person's app from /Applications,
-    and for two minutes nothing goes on changing."""
+    and for two minutes nothing goes on changing. settle: waits until the
+    service has removed the copy the update replaced (15 minutes)."""
     copy = copy_folder(name) / f"{name}.app"
     program = f"{copy}/Contents/MacOS/service"
     check(f"{prefix}: launchd starts the service from the copy", started_by(daemon)[:1] == [program], started_by(daemon))
@@ -62,11 +63,18 @@ def after_update(check, info, prefix, name, daemon, agent):
     check(f"{prefix}: the copy is the installed app", code == 0, out[-300:])
     _, others = sh("sudo", "find", copy_folder(name), "(", "-not", "-user", "root", "-o", "-perm", "+022", ")", "-not", "-type", "l")
     check(f"{prefix}: only root can change the copy", not others.strip(), others[-300:])
-    _, left = sh("sudo", "ls", "-A", copy_folder(name))
-    check(f"{prefix}: nothing else is left beside the copy", left.split("\n")[:-1] == [f"{name}.app"], left.split("\n"))
+    # An update that was taken back before left a copy. The scripts of 1.6.1
+    # and 1.0.1 don't know it, so the service removes what replaced it
+    beside = lambda: [f for f in sh("sudo", "ls", "-A", copy_folder(name))[1].split("\n")[:-1] if f != f"{name}.app"]  # noqa: E731
+    check(f"{prefix}: beside the copy lies at most the one before it", beside() in ([], [f".{name}.before"]), beside())
     time.sleep(130)
     now = state()
     check(f"{prefix}: two minutes later the service and the launchd files are the same", now == before, f"{before} / {now}")
+    if settle:
+        until = time.monotonic() + 960
+        while beside() and time.monotonic() < until:
+            time.sleep(15)
+        check(f"{prefix}: the service removes the copy before it within 15 minutes", not beside() and state() == before, beside())
 
 
 def after_way_back(check, info, prefix, name, daemon, agent):
