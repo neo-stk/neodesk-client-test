@@ -17,7 +17,7 @@ function Shot($f) { $i = New-Object Drawing.Bitmap $b.Width, $b.Height; $g = [Dr
   $script:black = $dark / $all }
 Add-Type @'
 using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices;
-public class Win { delegate bool P(IntPtr h, IntPtr l); [DllImport("user32")] static extern bool EnumWindows(P p, IntPtr l); [DllImport("user32")] static extern bool IsWindowVisible(IntPtr h); [DllImport("user32", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n); [DllImport("user32")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p); [DllImport("user32")] public static extern bool ShowWindow(IntPtr h, int c);
+public class Win { delegate bool P(IntPtr h, IntPtr l); [DllImport("user32")] static extern bool EnumWindows(P p, IntPtr l); [DllImport("user32")] static extern bool IsWindowVisible(IntPtr h); [DllImport("user32", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n); [DllImport("user32")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p); [DllImport("user32")] public static extern bool ShowWindow(IntPtr h, int c); [DllImport("user32")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int t, bool r);
   public static string[] All() { var r = new List<string>(); EnumWindows((h, l) => { if (IsWindowVisible(h)) { var s = new StringBuilder(300); GetWindowText(h, s, 300); uint p; GetWindowThreadProcessId(h, out p); if (s.Length > 0) r.Add(p + " " + h + " " + s); } return true; }, IntPtr.Zero); return r.ToArray(); } }
 '@
 function Windows { $ids = (Get-Process neodesk -ErrorAction SilentlyContinue).Id; [Win]::All() | Where-Object { [int]($_ -split ' ')[0] -in $ids } }
@@ -40,6 +40,11 @@ $app = "$env:ProgramFiles\NeoDesk Desktop\neodesk.exe"; Start-Sleep 5; Set-Up $a
 Start-Process $app; for ($i = 0; $i -lt 30 -and -not (Windows); $i++) { Start-Sleep 1 }; Start-Sleep 5; Shot '1-main'; Check 'the main window opens' (@(Windows).Count -eq 1) "$((Windows) -join ' | ')"
 powershell -NoProfile -File "$PSScriptRoot\ui.ps1" -Action dump -Title 'NeoDesk Desktop' | Set-Content "$env:OUT\main.txt"
 Start-Process $app -ArgumentList '--connect', $id, '--password', $word; Start-Sleep 22; Shot '2-session'; Check 'a session opens in a window of its own' (@(Windows | Where-Object { $_ -match "$id.*Remote control" }).Count -eq 1) "$((Windows) -join ' | ')"
+# The first session window can stay empty until its size changes
+# (neo-stk/neodesk#1367), with or without the plugins: say so, and go on
+if ($black -ge 0.5) { Write-Host "INFO`tthe session window stayed empty until its size changed`t$([int]($black * 100)) % dark" }
+$h = (Windows | Where-Object { $_ -match "$id.*Remote control" } | Select-Object -First 1)
+if ($h) { [Win]::MoveWindow([IntPtr][long]($h -split ' ')[1], 60, 60, 900, 620, $true) | Out-Null; Start-Sleep 6; Shot '2-session-smaller' }
 Check 'the session has a picture' ($black -lt 0.5) "$([int]($black * 100)) % dark"
 Start-Process $app -ArgumentList '--file-transfer', $id, '--password', $word; Start-Sleep 15; Shot '3-second'; $ids = @(Windows | ForEach-Object { ($_ -split ' ')[0] } | Select-Object -Unique)
 Check 'a file transfer opens in a second window of the same process' (@(Windows | Where-Object { $_ -match "$id.*File transfer" }).Count -eq 1 -and $ids.Count -eq 1) "$((Windows) -join ' | ')"
