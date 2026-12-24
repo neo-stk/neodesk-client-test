@@ -822,6 +822,20 @@ jobs:
             find portable-* -type f
             exit 0
           fi
+          if [ "${{ matrix.part }}" = win-rights ]; then
+            # The Desktop of desktop_run, installed over nothing or over the
+            # released one of old_desktop; mode headless takes the Headless of
+            # firewall_headless_run
+            if [ "${{ matrix.mode }}" = headless ]; then
+              gh run download "${{ inputs.firewall_headless_run }}" -R "$SRC" -n neodesk-headless-windows-x86_64 -D run-headless
+            else
+              gh run download "${{ inputs.desktop_run }}" -R "$SRC" -n neodesk-windows-installers-x86_64 -D run-desktop
+            fi
+            # Headless takes it as the caller of its terminals
+            gh release download "${{ inputs.old_desktop }}" -R "$SRC" -D rights-old -p "neodesk-*-windows-x86_64.exe"
+            find run-* rights-* -type f 2>/dev/null || true
+            exit 0
+          fi
           if [ "${{ matrix.part }}" = mac-session ]; then
             arch=aarch64
             if [ "$(uname -m)" = x86_64 ]; then arch=x86_64; fi
@@ -991,6 +1005,7 @@ jobs:
           fi
           export SERVER_NEW="$(ls "$PWD"/server-new/neodesk-server-*)" SERVER_OLD="$(ls "$PWD"/server-old/neodesk-server-*)"
           if [ "$RUNNER_OS" = Windows ]; then
+            export RIGHTS_OLD="$(cygpath -w "$PWD/rights-old")"
             export OUT="$(cygpath -w "$OUT")" RELEASES="$(cygpath -w "$RELEASES")" NEXT_RELEASES="$(cygpath -w "$NEXT_RELEASES")"
             export SERVER_NEW="$(cygpath -w "$SERVER_NEW")" SERVER_OLD="$(cygpath -w "$SERVER_OLD")"
           fi
