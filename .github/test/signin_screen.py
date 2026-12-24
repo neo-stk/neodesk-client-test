@@ -52,6 +52,11 @@ def main(e, c, device_id, password):
     screen = ":88"
     e.sh(f"sudo mkdir -p /root/caller; Xvfb {screen} -screen 0 1280x800x24 >/dev/null 2>&1 &")
     time.sleep(3)
+    # A caller of its own needs to know the server; it asks nobody else here
+    folder = "/root/caller/.config/neodeskdesktop"
+    settings = {"custom-rendezvous-server": "127.0.0.1", "relay-server": "127.0.0.1", "api-server": e.API, "key": e.server_key(), "allow-auto-update": "N"}
+    subprocess.run(["sudo", "sh", "-c", f"mkdir -p '{folder}' && cat > '{folder}/NeoDesk Desktop2.toml'"], text=True, check=True,
+                   input="[options]\n" + "".join(f"{k} = '{v}'\n" for k, v in settings.items()))
     person_password = f"Nd-e2e-{random.randrange(10**8, 10**9)}"
     subprocess.run(["sudo", "chpasswd"], input=f"{e.LINUX_PERSON}:{person_password}\n", text=True, check=True, stdout=subprocess.DEVNULL)
 
@@ -60,7 +65,8 @@ def main(e, c, device_id, password):
 
     # A session on the open desktop first, so a refusal later isn't the lab's
     files = caller(e, screen, "--file-transfer", device_id, password, lambda: logged(e, "file transfer|FileTransfer"), 60, 3)
-    e.info("l: a file transfer to the open desktop", files)
+    if not e.check("l: a file transfer reaches the open desktop", bool(files), files):
+        return
     base = logged(e, refused)
     e.check("l: nothing is refused for want of a person there", base == 0, base)
 

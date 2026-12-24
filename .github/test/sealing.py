@@ -58,15 +58,24 @@ class Proxy(http.server.BaseHTTPRequestHandler):
                 "format": envelope.get("version") if isinstance(envelope, dict) else None,
                 "sizes": {k: len(base64.b64decode(envelope[k])) for k in ("kem_ciphertext", "response_key") if isinstance(envelope, dict) and envelope.get(k)},
                 "fields": sorted(fields) if isinstance(fields, dict) else [], "withheld": type(self).withhold}
-        if type(self).withhold and (path == "/api/telemetry/key" or envelope):
-            status, headers, data = (503, [], b"{}") if path == "/api/telemetry/key" else (
-                409, [("Content-Type", "application/json")], b'{"telemetry_key_unknown": true}')
+        gone = type(self).withhold and (path == "/api/telemetry/key" or envelope)
+        if gone and path == "/api/telemetry/key":
+            status, headers, data = 503, [], b"{}"
+        elif gone and path != "/api/heartbeat":
+            # What a server says that doesn't have the key
+            # (neodesk-server/api/secure_http.go)
+            status, headers, data = 401, [("Content-Type", "application/json")], b'{"error": "secure_envelope_rejected", "telemetry_key_unknown": true}'
         else:
+            if gone:
+                # A heartbeat counts without what it had sealed
+                body = json.dumps({k: v for k, v in fields.items() if k != "neodesk_envelope"}).encode()
             upstream = http.client.HTTPConnection("127.0.0.1", 21114, timeout=60)
             try:
-                upstream.request(self.command, self.path, body, {k: v for k, v in self.headers.items() if k.lower() not in ("host", "connection")})
+                upstream.request(self.command, self.path, body, {k: v for k, v in self.headers.items() if k.lower() not in ("host", "connection", "content-length")})
                 reply = upstream.getresponse()
                 status, headers, data = reply.status, reply.getheaders(), reply.read()
+                if gone:
+                    data = json.dumps({**json.loads(data or b"{}"), "telemetry_key_unknown": True}).encode()
             except OSError:
                 status, headers, data = 502, [], b""
             finally:
@@ -144,10 +153,17 @@ def main(e, c, device_id, set_option, set_password):
     want = 2 if hybrid else 1
     e.info("z: the server offers", f"a hybrid key: {hybrid}, so format {want} is right")
     e.check("z: the app asks for the server's key with a nonce", all(o["nonce"] for o in Proxy.offers), Proxy.offers[:5])
-    e.wait_for(lambda: len([n for n in since(mark, ["/api/heartbeat"]) if n["format"] == want]) >= 5, 120, 2)
+    # Most heartbeats only say that the computer is there; what it has to
+    # tell goes with one about every minute
+    e.wait_for(lambda: len([n for n in since(mark, ["/api/heartbeat"]) if n["format"] == want]) >= 3, 240, 2)
     beats = [n for n in since(mark, ["/api/heartbeat"]) if n["status"] == 200]
     sealed = [n for n in beats if n["format"]]
-    e.check(f"z: heartbeats go out sealed in format {want}", len(sealed) >= 5 and all(n["format"] == want for n in sealed), shape(beats))
+    e.check(f"z: heartbeats go out sealed in format {want}", len(sealed) >= 3 and all(n["format"] == want for n in sealed), shape(beats))
+    bare = sorted({f for n in beats[1:] if not n["format"] for f in n["fields"]} - {"id", "uuid"})
+    if want == 2:
+        e.check("z: a heartbeat without an envelope has the ID and the UUID only", not bare, bare)
+    else:
+        e.info("z: fields of the heartbeats without an envelope", bare)
     readable = sorted({f for n in sealed for f in n["fields"]} - OPEN_FIELDS)
     e.check("z: next to the envelope only the ID and the UUID can be read", not readable, readable)
     if want == 2:
