@@ -1,11 +1,12 @@
 # file transfer past files that can't be opened, and with hidden ones (neodesk-client#400, #401)
 # recv <n>: as the Linux caller, takes the entry in row n of the Windows folder; send <n> the other way round
 fopen(){ bgl "neodesk --file-transfer $WID --password $P"; sleep 11; }
-row(){ echo $((306+30*($1-1))); }
-recv(){ click 680 $(row $1); sleep .8; click 555 244; }
-send(){ click 200 $(row $1); sleep .8; click 428 244; }
+# at <x> <y>: a click in the file window, counted from its corner
+at(){ x "w=\$(xdotool search --onlyvisible --name 'File transfer' | tail -1); eval \$(xdotool getwindowgeometry --shell \$w); xdotool mousemove \$((X+$1)) \$((Y+$2)); sleep .3; xdotool click 1"; }
+recv(){ at 680 $((266+30*($1-1))); sleep .8; at 555 204; }
+send(){ at 200 $((266+30*($1-1))); sleep .8; at 428 204; }
 H=/mnt/c/Users/runneradmin; both=; [ "$LINUX_IS" = new ] && [ "$WINDOWS_IS" = new ] && both=1
-rm -rf "$H/!in" "/home/lab/!in"; files "$H/!in"; rm "$H/!in/  führend.txt"; echo offen > "$H/!in/offen.txt"; echo zu > "$H/!in/gesperrt.txt"
+rm -rf "$H/!in" "/home/lab/!in" "$H/!dl" "/home/lab/!dl"; files "$H/!in"; rm "$H/!in/  führend.txt"; echo offen > "$H/!in/offen.txt"; echo zu > "$H/!in/gesperrt.txt"
 want=$(ltree "$H/!in"); wbg hold 'C:\Users\runneradmin\!in\gesperrt.txt' 45; sleep 5
 fopen; recv 1; sleep 12; shot files-locked; got=$(ltree "/home/lab/!in"); lend
 if [ -n "$both" ]; then eq "$got" "$(echo "$want" | grep -v gesperrt)" "a folder with a locked file arrives without that file, hidden files included"

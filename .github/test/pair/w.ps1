@@ -34,11 +34,19 @@ switch ($a) {
   'account-password' { Set-LocalUser -Name $env:USERNAME -Password (ConvertTo-SecureString ([IO.File]::ReadAllText($p1)) -AsPlainText -Force) }
   'hold' { $f = [IO.File]::Open($p1, 'Open', 'ReadWrite', 'None'); Start-Sleep ([int]$p2); $f.Close() }
   'receiver-clear' { [IO.File]::WriteAllText('C:\t\clear.txt', 'x'); Start-Sleep 1 }
-  'privacy' { # the program that covers the screen: its command line and whether its window shows
-    Add-Type -Namespace Nd -Name P -MemberDefinition '[DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string n); [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);'
-    $q = Get-CimInstance Win32_Process -Filter "Name='RuntimeBroker_neodesk.exe'" | ForEach-Object CommandLine
-    $h = [Nd.P]::FindWindow('RustDeskPrivacyWindowClass', $null); $v = $h -ne [IntPtr]::Zero -and [Nd.P]::IsWindowVisible($h)
-    "$(if ($v) { 'shown' } else { 'hidden' }), program: $(if ($q) { $q } else { 'none' })" }
+  'privacy' { # the program that covers the screen: its command line, and its visible windows. They hide from screenshots.
+    Add-Type -TypeDefinition @'
+using System; using System.Collections.Generic; using System.Runtime.InteropServices;
+public static class NdTop {
+  delegate bool Each(IntPtr h, IntPtr l); public struct R { public int Left, Top, Right, Bottom; }
+  [DllImport("user32.dll")] static extern bool EnumWindows(Each e, IntPtr l); [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p); [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out R r);
+  public static List<string> Of(uint pid) { var l = new List<string>(); EnumWindows((h, x) => { uint p; GetWindowThreadProcessId(h, out p); R r; if (p == pid && IsWindowVisible(h) && GetWindowRect(h, out r)) l.Add((r.Right - r.Left) + "x" + (r.Bottom - r.Top)); return true; }, IntPtr.Zero); return l; }
+}
+'@
+    $q = @(Get-CimInstance Win32_Process -Filter "Name='RuntimeBroker_neodesk.exe'"); $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $w = @($q | ForEach-Object { [NdTop]::Of($_.ProcessId) }); $full = $w -contains "$($b.Width)x$($b.Height)"
+    "$(if ($full) { 'shown' } else { 'hidden' }), windows: $($w -join ' '), screen $($b.Width)x$($b.Height), program: $(if ($q) { $q.CommandLine -join ' ' } else { 'none' })" }
   'receiver' {
     $f = New-Object Windows.Forms.Form; $f.Text = 'receiver'; $f.StartPosition = 'Manual'; $f.Left = 0; $f.Top = 330; $f.Width = 700; $f.Height = 380; $f.TopMost = $true
     $t = New-Object Windows.Forms.TextBox; $t.Multiline = $true; $t.Dock = 'Fill'; $t.Text = ''; $f.Controls.Add($t); $script:up = 0; $script:down = 0

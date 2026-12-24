@@ -21,8 +21,8 @@ auto-login = 'Y'"
 else saved "privacy_mode = true"; fi
 w opt enable-privacy-mode Y; rec "INFO privacy window before: $(w privacy)"
 bgl "neodesk --connect $WID --password $P"; sleep 18; win_in "privacy mode"; state=$(w privacy); shot privacy-on
-case "$state" in *shown*) rec "PASS privacy mode covers the Windows screen: $state";; *) rec "FAIL privacy mode doesn't cover the screen: $state";; esac
+case "$state" in shown*) rec "PASS privacy mode covers the Windows screen: $state";;  *) rec "FAIL privacy mode doesn't cover the screen: $state";; esac
 n=$(x 'import -window root -crop 700x400+200+250 +repage txt:- 2>/dev/null | tail -n +2 | grep -oE "#[0-9A-F]{6}" | sort -u | wc -l'); [ "${n:-0}" -gt 20 ] && rec "PASS the caller still sees the desktop: $n colours" || rec "FAIL the caller sees no desktop: $n colours"
-lend; for _ in $(seq 10); do sleep 2; case "$(w privacy)" in *shown*) ;; *) break;; esac; done; state=$(w privacy)
-case "$state" in *shown*) rec "FAIL the privacy window stays after the session: $state";; *) rec "PASS the privacy window is gone after the session: $state";; esac
+lend; for _ in $(seq 10); do sleep 2; case "$(w privacy)" in shown*) ;; *) break;; esac; done; state=$(w privacy)
+case "$state" in shown*) rec "FAIL the privacy window stays after the session: $state";; *) rec "PASS the privacy window is gone after the session: $state";; esac
 w opt enable-privacy-mode ''; saved ""
