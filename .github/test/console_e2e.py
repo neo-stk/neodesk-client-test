@@ -5816,7 +5816,10 @@ def fleet_files(c, device_id):
                  f"icacls '{base}' /inheritance:r /grant '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null; "
                  f"icacls '{base}\\open' /grant '*S-1-5-32-545:(OI)(CI)M' | Out-Null; "
                  f"New-Item -ItemType Junction -Path '{base}\\link' -Target '{base}\\real' | Out-Null; New-Item -ItemType Junction -Path '{base}\\open\\drop' -Target '{base}\\secret' | Out-Null; "
-                 f"(Get-ChildItem '{base}' -Recurse).FullName", 60)
+                 # An administrators' link is one the group owns, not the account that made it
+                 f"$o = {{ '{base}', '{base}\\link' | ForEach-Object {{ (Get-Acl $_).Owner }} }}; $was = & $o; "
+                 f"icacls '{base}' /setowner '*S-1-5-32-544' | Out-Null; icacls '{base}\\link' /setowner '*S-1-5-32-544' /L | Out-Null; "
+                 f"\"owners before: $($was -join ', '), now: $((& $o) -join ', ')\"; (Get-ChildItem '{base}' -Recurse).FullName", 60)
     else:
         base = Path("/opt/nd-e2e-files")
         _, out = sh("sudo useradd -m -k /var/empty ndlinker 2>/dev/null; "

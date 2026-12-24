@@ -36,18 +36,18 @@ switch ($a) {
   'account-password' { Set-LocalUser -Name $env:USERNAME -Password (ConvertTo-SecureString ([IO.File]::ReadAllText($p1)) -AsPlainText -Force) }
   'hold' { $f = [IO.File]::Open($p1, 'Open', 'ReadWrite', 'None'); Start-Sleep ([int]$p2); $f.Close() }
   'receiver-clear' { [IO.File]::WriteAllText('C:\t\clear.txt', 'x'); Start-Sleep 1 }
-  'privacy' { # the program that covers the screen: its command line, and its visible windows. They hide from screenshots.
+  'privacy' { # the program that covers the screen and its visible windows, found by name: they lie in a layer EnumWindows leaves out, and hide from screenshots
     Add-Type -TypeDefinition @'
 using System; using System.Collections.Generic; using System.Runtime.InteropServices;
 public static class NdTop {
-  delegate bool Each(IntPtr h, IntPtr l); public struct R { public int Left, Top, Right, Bottom; }
-  [DllImport("user32.dll")] static extern bool EnumWindows(Each e, IntPtr l); [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
-  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p); [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out R r);
-  public static List<string> Of(uint pid) { var l = new List<string>(); EnumWindows((h, x) => { uint p; GetWindowThreadProcessId(h, out p); R r; if (p == pid && IsWindowVisible(h) && GetWindowRect(h, out r)) l.Add((r.Right - r.Left) + "x" + (r.Bottom - r.Top)); return true; }, IntPtr.Zero); return l; }
+  public struct R { public int Left, Top, Right, Bottom; }
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr p, IntPtr after, string c, string name);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h); [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out R r);
+  public static List<string> Shown() { var l = new List<string>(); var h = IntPtr.Zero; R r; while ((h = FindWindowEx(IntPtr.Zero, h, "RustDeskPrivacyWindowClass", "RustDeskPrivacyWindow")) != IntPtr.Zero) if (IsWindowVisible(h) && GetWindowRect(h, out r)) l.Add((r.Right - r.Left) + "x" + (r.Bottom - r.Top)); return l; }
 }
 '@
     $q = @(Get-CimInstance Win32_Process -Filter "Name='RuntimeBroker_neodesk.exe'"); $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
-    $w = @($q | ForEach-Object { [NdTop]::Of($_.ProcessId) }); $full = $w -contains "$($b.Width)x$($b.Height)"
+    $w = @([NdTop]::Shown()); $full = $w -contains "$($b.Width)x$($b.Height)"
     "$(if ($full) { 'shown' } else { 'hidden' }), windows: $($w -join ' '), screen $($b.Width)x$($b.Height), program: $(if ($q) { $q.CommandLine -join ' ' } else { 'none' })" }
   'receiver' {
     $f = New-Object Windows.Forms.Form; $f.Text = 'receiver'; $f.StartPosition = 'Manual'; $f.Left = 0; $f.Top = 330; $f.Width = 700; $f.Height = 380; $f.TopMost = $true

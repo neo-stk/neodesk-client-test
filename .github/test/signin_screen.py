@@ -71,6 +71,22 @@ def main(e, c, device_id, password):
     base = logged(e, refused)
     e.check("l: nothing is refused for want of a person there", base == 0, base)
 
+    # Auto login goes only with Lock after session end. The app seals the
+    # password it keeps; a plain value is read as one from before.
+    e.sh(f"sudo mkdir -p '{folder}/peers'")
+    kept = subprocess.run(["sudo", "tee", f"{folder}/peers/{device_id}.toml"], text=True, stdout=subprocess.DEVNULL,
+                          input=f"lock_after_session_end = true\n[options]\nos-password = '{person_password}'\nauto-login = 'Y'\n")
+    e.info("l: the caller keeps the person's password", kept.returncode)
+    # An open desktop: a window with the focus notes every key it gets
+    e.sh(f"sudo -u {e.LINUX_PERSON} env DISPLAY=:0 XAUTHORITY=/home/{e.LINUX_PERSON}/.Xauthority sh -c 'nohup xev -event keyboard > /tmp/nd-keys.txt 2>&1 &'")
+    time.sleep(3)
+    typed = lambda: int(e.sh("grep -c KeyPress /tmp/nd-keys.txt")[1].strip().splitlines()[-1] or 0)  # noqa: E731
+    keys, sessions = typed(), logged(e, opened)
+    caller(e, screen, "--connect", device_id, password, lambda: logged(e, opened) > sessions, 60, 12)
+    e.check("l: a session with auto login reaches the open desktop", logged(e, opened) > sessions, logged(e, opened) - sessions)
+    e.check("l: the caller had a password to type and left it", logged(e, "Auto login skipped, the device is at an open desktop") > 0)
+    e.check("l: nothing is typed into the open desktop", typed() == keys, f"{typed() - keys} keys")
+
     shown, out = e.desktop_session("greeter")
     e.check("l: the login screen is the active session", shown, out)
     e.sh(f"sudo loginctl terminate-user {e.LINUX_PERSON}; true")
@@ -94,27 +110,10 @@ def main(e, c, device_id, password):
     state = task_state(c, device_id, task_id)
     e.check("l: the task waits while nobody is signed in", state.get("status") not in DONE, state.get("status"))
 
-    # Auto login: the caller keeps the person's password for this computer
-    ident = f"peers/{device_id}.toml"
-    folder = e.sh("sudo sh -c 'ls -d /root/caller/.config/neodesk* 2>/dev/null | head -1'")[1].strip()
-    e.check("l: the caller has its settings", bool(folder), folder)
-    # The app seals what it keeps; a plain value is read as one from before
-    e.sh(f"sudo mkdir -p '{folder}/peers'")
-    kept = subprocess.run(["sudo", "tee", f"{folder}/{ident}"], input=f"[options]\nos-password = '{person_password}'\nauto-login = 'Y'\n", text=True, stdout=subprocess.DEVNULL)
-    e.info("l: the caller keeps the person's password", kept.returncode)
+    # Auto login
     active = lambda: re.search(rf"Name={e.LINUX_PERSON} .*Active=yes|Active=yes .*Name={e.LINUX_PERSON} ", e.desktop_session("sessions")[1])  # noqa: E731
     e.check("l: the person isn't signed in before", not active())
     signed_in = caller(e, screen, "--connect", device_id, password, active, 90, 5)
     e.check("l: auto login signs the person in at the login screen", bool(signed_in), e.desktop_session("sessions")[1][-400:])
     done = e.wait_for(lambda: (lambda r: r if r.get("status") in DONE else None)(task_state(c, device_id, task_id)), 240, 3) or task_state(c, device_id, task_id)
     e.check("l: the task runs once somebody is signed in", "somebody-is-in" in json.dumps(done), json.dumps(done)[:300])
-
-    # An open desktop: a window with the focus notes every key it gets
-    e.sh(f"sudo -u {e.LINUX_PERSON} env DISPLAY=:0 XAUTHORITY=/home/{e.LINUX_PERSON}/.Xauthority sh -c 'nohup xev -event keyboard > /tmp/nd-keys.txt 2>&1 &'")
-    time.sleep(3)
-    typed = lambda: int(e.sh("grep -c KeyPress /tmp/nd-keys.txt")[1].strip().splitlines()[-1] or 0)  # noqa: E731
-    e.wait_for(lambda: [line for line in e.linux_servers() if line.startswith(e.LINUX_PERSON)], 60, 2)
-    before, sessions = typed(), logged(e, opened)
-    caller(e, screen, "--connect", device_id, password, lambda: logged(e, opened) > sessions, 60, 12)
-    e.check("l: the next session reaches the open desktop", logged(e, opened) > sessions, logged(e, opened) - sessions)
-    e.check("l: nothing is typed into the open desktop", typed() == before, f"{typed() - before} keys")
