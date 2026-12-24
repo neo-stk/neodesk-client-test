@@ -75,6 +75,7 @@ on:
         default: >-
           [{"part":"linux","mode":"fresh","os":"ubuntu-22.04"},
           {"part":"linux","mode":"upgrade","os":"ubuntu-22.04"},
+          {"part":"linux-session","mode":"fresh","os":"ubuntu-22.04"},
           {"part":"win-desktop","mode":"base","os":"windows-2022"},
           {"part":"win-desktop","mode":"rule","os":"windows-2022"},
           {"part":"win-desktop","mode":"org","os":"windows-2022"},
@@ -792,7 +793,7 @@ jobs:
             if [ "$(uname -m)" = x86_64 ]; then arch=x86_64; fi
             gh run download "${{ inputs.desktop_run }}" -R "$SRC" -n "neodesk-unsigned-macos-$arch" -D run-desktop
           fi
-          if [[ "${{ matrix.part }}" = mac-session || "${{ matrix.part }}" = *-sealing || "${{ matrix.part }}" = linux-login ]]; then
+          if [[ "${{ matrix.part }}" = mac-session || "${{ matrix.part }}" = *-sealing || "${{ matrix.part }}" = linux-login || "${{ matrix.part }}" = linux-session ]]; then
             exit 0  # The server and the Desktop of desktop_run will do
           fi
           if [ "${{ matrix.part }}" = win-rdp ]; then
@@ -852,7 +853,7 @@ jobs:
             ls kx-new | head -20; ls kx-old
           fi
       - name: The Desktop of desktop_run on Linux, in a signed-in session
-        if: matrix.part == 'linux-desktop' || matrix.part == 'linux-sealing' || matrix.part == 'linux-login'
+        if: matrix.part == 'linux-desktop' || matrix.part == 'linux-sealing' || matrix.part == 'linux-login' || matrix.part == 'linux-session'
         run: |
           set -euo pipefail
           gh run download "${{ inputs.desktop_run }}" -R "$SRC" -p "neodesk-*-x86_64.deb" -D run-desktop
@@ -893,7 +894,7 @@ jobs:
       # Their server has no stand-in for GitHub that would hold the apps'
       # published releases back
       - name: Keep the published releases out of reach
-        if: endsWith(matrix.part, '-sealing') || matrix.part == 'linux-login' || matrix.part == 'mac-session'
+        if: endsWith(matrix.part, '-sealing') || matrix.part == 'linux-login' || matrix.part == 'linux-session' || matrix.part == 'mac-session'
         shell: bash
         run: bash .github/test/published-releases.sh block
       - name: Console test

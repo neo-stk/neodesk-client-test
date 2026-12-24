@@ -41,6 +41,10 @@ main (test repo only). One part per job:
                    gets the screen, but no files and no terminal, a fleet
                    task waits; auto login at the login screen, and nothing
                    typed into an open desktop (signin_screen.py)
+    linux-session  Desktop on Linux as its service runs it: a session that
+                   starts after the app's first minute stays up, its window
+                   and the whiteboard with it, and a request can be accepted
+                   (session_window.py)
     linux-sealing, win-sealing
                    what Desktop sends its server, seen by a proxy on the
                    way: the format of the seal, what can be read next to
@@ -8500,7 +8504,7 @@ def main():
             keep_app_logs()
             server.stop()
         return summary()
-    if PART in ("linux-sealing", "linux-login", "win-sealing"):
+    if PART in ("linux-sealing", "linux-login", "linux-session", "win-sealing"):
         server = Server(new_binary, "new")
         server.start()
         try:
@@ -8518,10 +8522,11 @@ def main():
                     import sealing
                     sealing.main(sys.modules[__name__], c, device_id, lambda name, value: linux_app("--option", name, value), lambda value: linux_app("--password", value))
                 elif device_id:
+                    import session_window
                     import signin_screen
                     password = f"Nd-e2e-{random.randrange(10**6, 10**7)}"
                     linux_app("--password", password)
-                    signin_screen.main(sys.modules[__name__], c, device_id, password)
+                    (session_window if PART == "linux-session" else signin_screen).main(sys.modules[__name__], c, device_id, password)
         finally:
             keep_app_logs()
             if WINDOWS:

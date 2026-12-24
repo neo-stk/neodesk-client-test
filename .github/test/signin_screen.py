@@ -26,21 +26,41 @@ def logged(e, pattern):
     return int(e.sh(f"{LOGS} | grep -cE '{pattern}'")[1].strip().splitlines()[-1] or 0)
 
 
+def prepare_caller(e, screen):
+    """A screen and a home of its own for the caller; it needs to know the
+    server and asks nobody else here. Returns its settings folder."""
+    e.sh(f"sudo mkdir -p /root/caller; Xvfb {screen} -screen 0 1280x800x24 >/dev/null 2>&1 &")
+    time.sleep(3)
+    folder = "/root/caller/.config/neodeskdesktop"
+    settings = {"custom-rendezvous-server": "127.0.0.1", "relay-server": "127.0.0.1", "api-server": e.API, "key": e.server_key(), "allow-auto-update": "N"}
+    subprocess.run(["sudo", "sh", "-c", f"mkdir -p '{folder}/peers' && cat > '{folder}/NeoDesk Desktop2.toml'"], text=True, check=True,
+                   input="[options]\n" + "".join(f"{k} = '{v}'\n" for k, v in settings.items()))
+    return folder
+
+
+def start_caller(screen, mode, device_id, *more):
+    """NeoDesk Desktop as a caller on that screen."""
+    return subprocess.Popen(["sudo", "env", "-i", "PATH=/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/root/caller", f"DISPLAY={screen}", "LIBGL_ALWAYS_SOFTWARE=1",
+                             "dbus-run-session", APP, mode, device_id, *more], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def stop_caller(e, proc, mode):
+    e.sh(f"sudo pkill -f '^{APP} {mode}'; true")
+    try:
+        proc.wait(20)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+
+
 def caller(e, screen, mode, device_id, password, test, seconds=60, keep=0):
-    """NeoDesk Desktop as a caller on a screen of its own (root's Xvfb);
-    what test() gives once it holds."""
-    proc = subprocess.Popen(["sudo", "env", "-i", "PATH=/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/root/caller", f"DISPLAY={screen}", "LIBGL_ALWAYS_SOFTWARE=1",
-                             "dbus-run-session", APP, mode, device_id, "--password", password], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    """What test() gives once it holds, while a caller is in."""
+    proc = start_caller(screen, mode, device_id, "--password", password)
     try:
         got = e.wait_for(test, seconds, 1)
         time.sleep(keep)
         return got
     finally:
-        e.sh(f"sudo pkill -f '^{APP} {mode}'; true")
-        try:
-            proc.wait(20)
-        except subprocess.TimeoutExpired:
-            proc.kill()
+        stop_caller(e, proc, mode)
 
 
 def task_state(c, device_id, task_id):
@@ -50,13 +70,7 @@ def task_state(c, device_id, task_id):
 
 def main(e, c, device_id, password):
     screen = ":88"
-    e.sh(f"sudo mkdir -p /root/caller; Xvfb {screen} -screen 0 1280x800x24 >/dev/null 2>&1 &")
-    time.sleep(3)
-    # A caller of its own needs to know the server; it asks nobody else here
-    folder = "/root/caller/.config/neodeskdesktop"
-    settings = {"custom-rendezvous-server": "127.0.0.1", "relay-server": "127.0.0.1", "api-server": e.API, "key": e.server_key(), "allow-auto-update": "N"}
-    subprocess.run(["sudo", "sh", "-c", f"mkdir -p '{folder}' && cat > '{folder}/NeoDesk Desktop2.toml'"], text=True, check=True,
-                   input="[options]\n" + "".join(f"{k} = '{v}'\n" for k, v in settings.items()))
+    folder = prepare_caller(e, screen)
     person_password = f"Nd-e2e-{random.randrange(10**8, 10**9)}"
     subprocess.run(["sudo", "chpasswd"], input=f"{e.LINUX_PERSON}:{person_password}\n", text=True, check=True, stdout=subprocess.DEVNULL)
 
@@ -75,7 +89,6 @@ def main(e, c, device_id, password):
     # Auto login goes only with Lock after session end. The app seals the
     # password it keeps; a plain value is read as one from before. An entry
     # that doesn't name the computer's system is removed.
-    e.sh(f"sudo mkdir -p '{folder}/peers'")
     kept = subprocess.run(["sudo", "tee", f"{folder}/peers/{device_id}.toml"], text=True, stdout=subprocess.DEVNULL,
                           input=f"lock_after_session_end = true\n[options]\nos-password = '{person_password}'\nauto-login = 'Y'\n[info]\nplatform = 'Linux'\n")
     e.info("l: the caller keeps the person's password", kept.returncode)
