@@ -86,6 +86,40 @@ def after_update(check, info, prefix, name, daemon, agent, settle=False):
         check(f"{prefix}: the service removes the copy before it within 15 minutes", not beside() and state() == before, beside())
 
 
+def on_trial(check, info, prefix, name, daemon, old_service, log):
+    """An update over an existing copy: the new version is on trial for five
+    minutes. Until then the one before stays, and so does the program that
+    looks after both. Meanwhile the silent update waits."""
+    folder = copy_folder(name)
+    program, starter = f"{folder / name}.app/Contents/MacOS/service", folder.parent / "service"
+    beside = lambda: sorted(f for f in sh("sudo", "ls", "-A", folder)[1].split("\n")[:-1] if f != f"{name}.app")  # noqa: E731
+    digest = lambda path: sh("sudo", "shasum", "-a", "256", path)[1].split(" ")[0]  # noqa: E731
+    service = lambda: [p for p in processes(name) if p.endswith("/service")]  # noqa: E731
+    first = service()
+    check(f"{prefix}: launchd starts the service from the copy", started_by(daemon) == [str(starter), "--start", program], started_by(daemon))
+    check(f"{prefix}: root's service runs from the copy", len(first) == 1 and first[0].split(None, 2)[1:] == ["root", program], first)
+    check(f"{prefix}: the new version is on trial and the one before is kept", beside() == [f".{name}.before", ".trial"], beside())
+    check(f"{prefix}: what launchd starts is still the version before", digest(starter) == old_service != digest(program), f"{digest(starter)} {old_service} {digest(program)}")
+    waits, stays = "The version that runs is on trial, the update waits.", "runs well and stays"
+
+    def said(what, seconds):
+        until = time.monotonic() + seconds
+        while not (lines := [line for line in log().splitlines() if what in line]) and time.monotonic() < until:
+            time.sleep(5)
+        return lines
+
+    check(f"{prefix}: the silent update waits for the trial", said(waits, 150), log().splitlines()[-4:])
+    ended = said(stays, 480)
+    check(f"{prefix}: the trial ends well", ended, ended[-1:] or log().splitlines()[-4:])
+    time.sleep(20)
+    check(f"{prefix}: nothing of the trial is left", not beside(), beside())
+    check(f"{prefix}: what launchd starts is the new version now", digest(starter) == digest(program) != old_service, f"{digest(starter)} {digest(program)}")
+    check(f"{prefix}: the service ran through", service() == first, f"{first} / {service()}")
+    before = len(said(waits, 0))
+    time.sleep(100)
+    check(f"{prefix}: the silent update doesn't wait any more", len(said(waits, 0)) == before, log().splitlines()[-4:])
+
+
 def after_way_back(check, info, prefix, name, daemon, agent):
     """A release from before the copy came back: launchd starts it from
     /Applications, and nothing runs from a copy the update made."""

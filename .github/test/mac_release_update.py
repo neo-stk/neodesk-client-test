@@ -8,6 +8,8 @@ KIND=silent: the background service finds the build by itself. This machine
 stands in for GitHub (stand_in_desktop.py, fake_github.py). The released app
 gets the stand-in's key in place of the release key and is signed ad hoc for
 it; the build it updates to keeps its own signature.
+KIND=trial: as silent, without the faults, and OLD_DMG is a build whose service
+runs from a copy already: the new version goes on trial.
 KIND=password: the released app as it is, with its own privileged script, and
 then the new build's script (by_itself). The password goes into macOS' own dialog; when that takes
 no typing, the runner lets the request through without it.
@@ -170,6 +172,10 @@ def silent(old, identity):
     server, served, requests = SERVER
     restart = lambda: sh("sudo", "launchctl", "kickstart", "-k", LABEL)  # noqa: E731
     cli("--option", "update-channel", "beta")
+    if KIND == "trial":
+        cli("--option", "allow-auto-update", "Y")
+        restart()
+        return 600
     data, middle = served.read_bytes(), served.stat().st_size // 2
     served.write_bytes(data[:middle] + bytes([data[middle] ^ 0xFF]) + data[middle + 1:])
     cli("--option", "allow-auto-update", "Y")
@@ -289,7 +295,7 @@ take_app(NEW_DMG, new_app)
 new, SERVER = programs(new_app), None
 sh("sudo", "rm", "-rf", APP)
 take_app(OLD_DMG, APP)
-if KIND == "silent":
+if KIND != "password":
     key = WORK / "key"
     SERVER = stand_in(key)
     trust_stand_in(key)
@@ -303,7 +309,8 @@ cli("--option", "updater-test-marker", "kept")
 old = programs(APP)
 timer = state.PlistTimer()
 try:
-    limit = (silent if KIND == "silent" else password)(old, identity)
+    old_service = hashlib.sha256((APP / "Contents/MacOS/service").read_bytes()).hexdigest()
+    limit = (password if KIND == "password" else silent)(old, identity)
     begin = time.monotonic()
     done = wait_for(lambda: programs(APP) == new and not list(APP.parent.glob(f"{NAME}.app.*")) and service_running(), limit, 5)
     info("until the new build ran", f"{time.monotonic() - begin:.0f} s")
@@ -312,6 +319,9 @@ try:
     info("seconds each --write-plists of the new build ran", took)
     if state.has_copy(new_app):
         check("--write-plists stays well below the 60 seconds the old scripts give it", took and max(took) < 40, took)
+    if done and KIND == "trial":
+        # At once: the trial has begun
+        state.on_trial(check, info, "after the update", NAME, DAEMON, old_service, service_log)
     if done:
         time.sleep(20)
         check(f"the app reports {NEW_VERSION}", cli("--version") == NEW_VERSION, cli("--version"))
