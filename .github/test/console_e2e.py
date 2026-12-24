@@ -8567,6 +8567,17 @@ def main():
             info("processes at the end", processes())
             server.stop()
         return summary()
+    if PART == "win-rights":
+        import win_rights
+        server = Server(new_binary, "new")
+        server.start()
+        try:
+            win_rights.main_part(sys.modules[__name__], sign_in("new"))
+        finally:
+            keep_app_logs()
+            info("processes at the end", processes())
+            server.stop()
+        return summary()
     if PART == "mac-session":
         import mac_session
         server = Server(new_binary, "new")
