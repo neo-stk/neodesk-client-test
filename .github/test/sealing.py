@@ -144,7 +144,7 @@ def session(e, device_id, password, label):
 def service_lines(e):
     """What the Linux service and the app's process say about restarts and waiting records."""
     out = e.sh("sudo sh -c 'cat /root/.local/share/logs/*/service/*.log /home/*/.local/share/logs/*/server/*.log' | tr -d '\\000' "
-               "| grep -E 'restart server|restart of the server|restarts now|records wait|audit records are delivered' | sort | cut -c1-19,33-230")[1]
+               "| grep -E 'restart server|restart of the server|restarts now|records wait|audit records are delivered' | sort | cut -c2-20,35-230")[1]
     return out.strip().splitlines()[-14:]
 
 
