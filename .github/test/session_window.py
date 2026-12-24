@@ -18,14 +18,12 @@ of its own, and one that quits can take the long connection with it.
 
 import collections
 import concurrent.futures
-import http.server
 import re
 import socket
 import socketserver
 import subprocess
 import threading
 import time
-import urllib.request
 
 from signin_screen import APP, prepare_caller, start_caller, stop_caller
 
@@ -80,16 +78,6 @@ class Echo(socketserver.BaseRequestHandler):
             self.request.sendall(data)
 
 
-class Page(http.server.BaseHTTPRequestHandler):
-    def do_GET(self):
-        self.send_response(200)
-        self.end_headers()
-        self.wfile.write(b"PAGE")
-
-    def log_message(self, *args):
-        pass
-
-
 def long_connection(start, seconds):
     """How long a connection that says something twice a second stays usable."""
     start.wait()
@@ -108,27 +96,30 @@ def long_connection(start, seconds):
 
 
 def short_connection(start):
+    """Opens, says one thing, hears it back and goes, as a web request does."""
     start.wait()
     try:
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        return opener.open("http://127.0.0.1:18080/", timeout=30).read() == b"PAGE"
+        with socket.create_connection(("127.0.0.1", 18090), 10) as s:
+            s.settimeout(30)
+            s.sendall(b"ping")
+            return s.recv(64) == b"ping"
     except OSError:
         return False
 
 
 def burst(e, device_id, password, keep, rounds=25, shorts=20):
-    for port, handler in ((8080, Page), (9090, Echo)):
-        server = socketserver.ThreadingTCPServer(("127.0.0.1", port), handler, bind_and_activate=False)
-        server.allow_reuse_address = server.daemon_threads = True
-        server.request_queue_size = 64
-        server.server_bind()
-        server.server_activate()
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-    keep('port_forwards = [[18080, "", 8080], [18090, "", 9090]]')
+    # One tunnel to one target: up to 1.6.1 two at once get mixed up (neodesk#1294)
+    server = socketserver.ThreadingTCPServer(("127.0.0.1", 9090), Echo, bind_and_activate=False)
+    server.allow_reuse_address = server.daemon_threads = True
+    server.request_queue_size = 64
+    server.server_bind()
+    server.server_activate()
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    keep('port_forwards = [[18090, "", 9090]]')
     proc = start_caller(SCREEN, "--port-forward", device_id, "--password", password)
     try:
-        listening = e.wait_for(lambda: len(e.sh("ss -ltnH '( sport = :18080 or sport = :18090 )'")[1].split("\n")) > 2, 40, 1)
-        e.check("w: both tunnels are open", bool(listening))
+        listening = e.wait_for(lambda: e.sh("ss -ltnH 'sport = :18090'")[1].strip(), 40, 1)
+        e.check("w: the tunnel is open", bool(listening))
         time.sleep(3)
         ends, short, slowest = collections.Counter(), 0, []
         for _ in range(rounds):
@@ -148,7 +139,7 @@ def burst(e, device_id, password, keep, rounds=25, shorts=20):
                 slowest.append(seconds)
         said = e.sh("sudo sh -c 'cat /home/*/.local/share/logs/*/server/*.log' | tr -d '\\000' | grep -oE 'Connection closed: .*' | sort | uniq -c | sort -rn | head -6")[1]
         e.info("w: how the long connections ended", f"{dict(ends)} of {rounds}, those that ended did after {slowest} s")
-        e.info("w: short connections that got their page", f"{short} of {rounds * shorts}")
+        e.info("w: short connections that got their answer", f"{short} of {rounds * shorts}")
         e.info("w: what the computer says about the ends", " | ".join(said.split("\n")))
         e.check("w: a long connection survives short ones beside it", ends["stayed"] == rounds, dict(ends))
     finally:
