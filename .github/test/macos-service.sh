@@ -159,6 +159,13 @@ done
 info "sockets: what the app logged" "$(sudo grep -rhE 'Rejected .*(IPC|ipc)' "$HOME/Library/Logs/NeoDesk Desktop" "/var/root/Library/Logs/NeoDesk Desktop" 2>/dev/null | cut -c1-260 | tail -n 6 | tr '\n' ' ')"
 check "sockets: the app itself still reads its settings" sh -c "'/Applications/NeoDesk Desktop.app/Contents/MacOS/NeoDesk Desktop' --get-id | grep -qE '^[0-9]{6,}$'"
 rm -rf "$PROBE"
+# Each settings command right after a restart of the service, and one with
+# only the root service running (neodeskapp/neodesk#1251)
+"$PYTHON" "$HERE/settings_commands.py" --app sudo --app "/Applications/NeoDesk Desktop.app/Contents/MacOS/NeoDesk Desktop" \
+  --restart "sudo launchctl kickstart -k system/sk.neode.neodesk_service" --restart "launchctl kickstart -k gui/$UID_N/sk.neode.neodesk_server" \
+  --without-server "launchctl bootout gui/$UID_N/sk.neode.neodesk_server" --with-server "launchctl load -w $AGENT" \
+  --sudo --settings '/var/root/Library/Preferences/*/*2.toml' --out "$RESULTS"
+[ $? -le 1 ] || record FAIL "settings commands: the script ran"
 uninstall_jobs
 
 # 3. The update: the old Desktop with its jobs, then NeoDesk Desktop's

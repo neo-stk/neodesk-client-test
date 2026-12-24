@@ -2469,6 +2469,19 @@ def cpu_over(pids, seconds=10):
 HEADLESS_WIN = PF / "NeoDesk Headless"
 
 
+def settings_commands(prefix, app, restart, settings, *more):
+    """Each settings command right after a restart of the service
+    (settings_commands.py, neodeskapp/neodesk#1251)."""
+    results = WORK / f"settings-commands-{prefix}.txt"
+    words = [part for word in app for part in ("--app", str(word))]
+    code, out = run([sys.executable, str(Path(__file__).with_name("settings_commands.py")), *words, "--restart", restart,
+                     "--settings", settings, "--out", str(results), "--label", f"{prefix}: settings commands", *more], 900)
+    lines = results.read_text(encoding="utf-8").splitlines() if results.exists() else []
+    for line in lines:
+        record(*line.split("\t", 2))
+    check(f"{prefix}: settings commands: the script ran", code in (0, 1) and bool(lines), f"exit {code} {out.strip()[-300:]}")
+
+
 def win_headless(c):
     """j: NeoDesk Headless of desktop_run (a neodesk-headless.yml run of
     the branch under test, fetched before the test: during it
@@ -2485,6 +2498,8 @@ def win_headless(c):
     code, out = run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)], 300)
     info("j: install.ps1", f"exit {code} {out.strip()[-300:]}")
     check("j: NeoDesk Headless is installed with its service", service("NeoDesk Headless") == "Running", service("NeoDesk Headless"))
+    settings_commands("j", [HEADLESS_WIN / "neodesk.exe"], "Restart-Service -Name 'NeoDesk Headless' -Force",
+                      r"C:\ProgramData\NeoDesk Headless\config\*2.toml", "--no-pin")
     status, made = c.json("POST", "/api/panel/tokens", {"name": "e2e headless"})
     token = made.get("token") or (made.get("data") or {}).get("token") or ""
     remember_secret(token)
@@ -2673,6 +2688,7 @@ def linux_headless(c):
         return None
     code, out = sh(f"sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq '{deb}'", 900)
     check("k: NeoDesk Headless installs with its service", code == 0 and sh("systemctl is-active neodesk")[1].strip() == "active", out.strip()[-300:])
+    settings_commands("k", ["sudo", "neodesk"], "sudo systemctl restart neodesk", "/root/.config/*/*2.toml", "--sudo", "--no-pin")
     status, made = c.json("POST", "/api/panel/tokens", {"name": "e2e headless"})
     token = made.get("token") or (made.get("data") or {}).get("token") or ""
     code, out = sh(f"sudo neodesk --enroll --server 127.0.0.1 --key '{server_key()}' --token '{token}' --api '{API}'", 120)
