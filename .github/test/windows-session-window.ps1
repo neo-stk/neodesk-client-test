@@ -40,12 +40,11 @@ $app = "$env:ProgramFiles\NeoDesk Desktop\neodesk.exe"; Start-Sleep 5; Set-Up $a
 Start-Process $app; for ($i = 0; $i -lt 30 -and -not (Windows); $i++) { Start-Sleep 1 }; Start-Sleep 5; Shot '1-main'; Check 'the main window opens' (@(Windows).Count -eq 1) "$((Windows) -join ' | ')"
 powershell -NoProfile -File "$PSScriptRoot\ui.ps1" -Action dump -Title 'NeoDesk Desktop' | Set-Content "$env:OUT\main.txt"
 Start-Process $app -ArgumentList '--connect', $id, '--password', $word; Start-Sleep 22; Shot '2-session'; Check 'a session opens in a window of its own' (@(Windows | Where-Object { $_ -match "$id.*Remote control" }).Count -eq 1) "$((Windows) -join ' | ')"
-# The first session window can stay empty until its size changes
-# (neo-stk/neodesk#1367), with or without the plugins: say so, and go on
-if ($black -ge 0.5) { Write-Host "INFO`tthe session window stayed empty until its size changed`t$([int]($black * 100)) % dark" }
+# Before anything changes its size (neo-stk/neodesk#1367)
+Check 'the session has a picture' ($black -lt 0.5) "$([int]($black * 100)) % dark"
 $h = (Windows | Where-Object { $_ -match "$id.*Remote control" } | Select-Object -First 1)
 if ($h) { [Win]::MoveWindow([IntPtr][long]($h -split ' ')[1], 60, 60, 900, 620, $true) | Out-Null; Start-Sleep 6; Shot '2-session-smaller' }
-Check 'the session has a picture' ($black -lt 0.5) "$([int]($black * 100)) % dark"
+Check 'the session has a picture at another size' ($black -lt 0.5) "$([int]($black * 100)) % dark"
 Start-Process $app -ArgumentList '--file-transfer', $id, '--password', $word; Start-Sleep 15; Shot '3-second'; $ids = @(Windows | ForEach-Object { ($_ -split ' ')[0] } | Select-Object -Unique)
 Check 'a file transfer opens in a second window of the same process' (@(Windows | Where-Object { $_ -match "$id.*File transfer" }).Count -eq 1 -and $ids.Count -eq 1) "$((Windows) -join ' | ')"
 # A link of the main window: the plugin hands it to the browser. It is there
