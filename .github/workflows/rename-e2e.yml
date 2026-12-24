@@ -1184,7 +1184,7 @@ jobs:
       matrix:
         # With the part autologin-old the released version on both sides, to
         # tell the app's fault from the test's
-        include: ${{ fromJSON(contains(inputs.pair_parts, 'autologin-old') && '[{"windows":"old","linux":"old"}]' || '[{"windows":"new","linux":"new"},{"windows":"new","linux":"old"},{"windows":"old","linux":"new"}]') }}
+        include: ${{ fromJSON(contains(inputs.pair_parts, 'autologin-old') && '[{"windows":"old","linux":"old"}]' || contains(inputs.pair_parts, 'typing') && '[{"windows":"new","linux":"new"}]' || '[{"windows":"new","linux":"new"},{"windows":"new","linux":"old"},{"windows":"old","linux":"new"}]') }}
     name: pair Windows ${{ matrix.windows }}, Linux ${{ matrix.linux }}
     runs-on: windows-2025
     timeout-minutes: 60
