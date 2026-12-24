@@ -37,6 +37,15 @@ main (test repo only). One part per job:
                    server's unattended access rule, who may talk to its
                    sockets, a terminal in the session and none at the
                    login screen
+    linux-login    Desktop on Linux while nobody is signed in: a session
+                   gets the screen, but no files and no terminal, a fleet
+                   task waits; auto login at the login screen, and nothing
+                   typed into an open desktop (signin_screen.py)
+    linux-sealing, win-sealing
+                   what Desktop sends its server, seen by a proxy on the
+                   way: the format of the seal, what can be read next to
+                   it, and audit records that wait while the server's key
+                   can't be had (sealing.py)
     linux-pair     the Companion's Linux files put in place by hand, joined
                    without a token, approved from the console
     mac            quick support from the link's disk image
@@ -3515,9 +3524,15 @@ def linux_terminal(device_id, password, test):
         caller.wait(30)
 
 
-def linux_desktop(c):
+def build_under_test(version):
+    """An installed app updates itself to the published release when it can
+    reach it, and the rest of the part would test that one."""
+    check("the installed app is the build under test, no published release", "-dev." in version, version)
+
+
+def linux_desktop_ready(c):
     """x: NeoDesk Desktop as it runs for a signed-in person on Linux
-    (neodeskapp/neodesk#1043, #1143)."""
+    (neodeskapp/neodesk#1043): its ID once it is online."""
     deb = next(iter(sorted(p for p in Path(os.environ.get("RUN_DESKTOP", "run-desktop")).rglob("neodesk-*.deb") if p.is_file())), None)
     if not check("x: the Desktop build's deb is there", bool(deb), deb):
         return
@@ -3541,6 +3556,14 @@ def linux_desktop(c):
     check("x: Desktop heartbeats: online with its own version", bool(beats), f"{version} {short(peer(device_id), ('id', 'live_online', 'version', 'last_online'))}")
     check("x: Desktop keeps its settings in the person's own folder",
           sh(f"sudo sh -c 'ls /home/{LINUX_PERSON}/.config/neodesk*/*2.toml'")[0] == 0)
+    return device_id
+
+
+def linux_desktop(c):
+    """The parts with Desktop on Linux (neodeskapp/neodesk#1017, #1143)."""
+    device_id = linux_desktop_ready(c)
+    if not device_id:
+        return
     linux_app("--option", "nd-audit-file", "Y")
     held = {}
 
@@ -8400,6 +8423,34 @@ def main():
             ps(f"Remove-LocalUser -Name {PORTABLE_PERSON}, {PORTABLE_ADMIN} -ErrorAction SilentlyContinue", 60)
             keep_app_logs()
             info("processes at the end", processes())
+            server.stop()
+        return summary()
+    if PART in ("linux-sealing", "linux-login", "win-sealing"):
+        server = Server(new_binary, "new")
+        server.start()
+        try:
+            c = sign_in("new")
+            if PART == "win-sealing":
+                import sealing
+                folder, device_id = win_desktop_join(c, make_invite(c, "E2E reception"))
+                build_under_test(cli(folder, "--version") if folder else "")
+                if device_id:
+                    sealing.main(sys.modules[__name__], c, device_id, lambda name, value: cli(folder, "--option", name, value), lambda value: cli(folder, "--password", value))
+            else:
+                device_id = linux_desktop_ready(c)
+                build_under_test(linux_app("--version"))
+                if device_id and PART == "linux-sealing":
+                    import sealing
+                    sealing.main(sys.modules[__name__], c, device_id, lambda name, value: linux_app("--option", name, value), lambda value: linux_app("--password", value))
+                elif device_id:
+                    import signin_screen
+                    password = f"Nd-e2e-{random.randrange(10**6, 10**7)}"
+                    linux_app("--password", password)
+                    signin_screen.main(sys.modules[__name__], c, device_id, password)
+        finally:
+            keep_app_logs()
+            if WINDOWS:
+                info("processes at the end", processes())
             server.stop()
         return summary()
     if PART == "win-rdp":

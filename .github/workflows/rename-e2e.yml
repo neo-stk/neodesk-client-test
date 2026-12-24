@@ -781,6 +781,9 @@ jobs:
             find portable-* -type f
             exit 0
           fi
+          if [[ "${{ matrix.part }}" = *-sealing || "${{ matrix.part }}" = linux-login ]]; then
+            exit 0  # The server and the Desktop of desktop_run will do
+          fi
           if [ "${{ matrix.part }}" = win-rdp ]; then
             # The Companion's MSI of companion_run, installed with msiexec:
             # no release import, so a run whose other platforms failed will do
@@ -826,7 +829,7 @@ jobs:
           gh run download "${{ inputs.desktop_run }}" -R "$SRC" -n "neodesk-unsigned-macos-$arch" -D run-desktop-mac
           find run-desktop-mac -type f
       - name: The Desktop of desktop_run, for the pause check and the device audit file with Wazuh
-        if: matrix.part == 'win-desktop' || matrix.part == 'win-desktop-wazuh'
+        if: matrix.part == 'win-desktop' || matrix.part == 'win-desktop-wazuh' || matrix.part == 'win-sealing'
         shell: bash
         run: |
           set -euo pipefail
@@ -838,7 +841,7 @@ jobs:
             ls kx-new | head -20; ls kx-old
           fi
       - name: The Desktop of desktop_run on Linux, in a signed-in session
-        if: matrix.part == 'linux-desktop'
+        if: matrix.part == 'linux-desktop' || matrix.part == 'linux-sealing' || matrix.part == 'linux-login'
         run: |
           set -euo pipefail
           gh run download "${{ inputs.desktop_run }}" -R "$SRC" -p "neodesk-*-x86_64.deb" -D run-desktop
@@ -876,6 +879,12 @@ jobs:
           elif [ "$RUNNER_OS" = Windows ]; then
             python -m playwright install chromium >/dev/null
           fi
+      # Their server has no stand-in for GitHub that would hold the apps'
+      # published releases back
+      - name: Keep the published releases out of reach
+        if: endsWith(matrix.part, '-sealing') || matrix.part == 'linux-login'
+        shell: bash
+        run: bash .github/test/published-releases.sh block
       - name: Console test
         shell: bash
         env:
@@ -956,6 +965,7 @@ jobs:
         if: always()
         shell: bash
         run: |
+          bash .github/test/published-releases.sh allow
           if [ "$RUNNER_OS" = Windows ]; then
             sed -i '/neodesk-fake-github/d' /c/Windows/System32/drivers/etc/hosts || true
           elif [ "$RUNNER_OS" = macOS ]; then

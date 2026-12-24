@@ -1,0 +1,113 @@
+"""NeoDesk Desktop on Linux while nobody is signed in, and auto login
+(console_e2e.py, part linux-login; neodesk-client#408, #386).
+
+LightDM's login screen is up. A session gets the screen, but no files and no
+terminal; a fleet task waits until somebody signs in. A caller with the
+person's saved password then signs them in, and types nothing into a desktop
+that is open already.
+
+`e` is console_e2e itself, whose checks, server and helpers this uses.
+"""
+
+import json
+import random
+import re
+import subprocess
+import time
+
+APP = "/usr/share/neodesk/neodesk"
+# The app's own logs: the person's, the login screen's and the caller's
+LOGS = "sudo sh -c 'cat /home/*/.local/share/logs/*/*/*.log /home/*/.local/share/logs/*/*.log /var/lib/lightdm/.local/share/logs/*/*/*.log /root/caller/.local/share/logs/*/*/*.log /root/caller/.local/share/logs/*/*.log 2>/dev/null'"
+DONE = ("success", "ok", "failed", "timeout", "cancelled", "completed", "permission_denied", "refused", "error", "unsupported", "skipped")
+
+
+def logged(e, pattern):
+    """How often the app wrote a line like this."""
+    return int(e.sh(f"{LOGS} | grep -cE '{pattern}'")[1].strip().splitlines()[-1] or 0)
+
+
+def caller(e, screen, mode, device_id, password, test, seconds=60, keep=0):
+    """NeoDesk Desktop as a caller on a screen of its own (root's Xvfb);
+    what test() gives once it holds."""
+    proc = subprocess.Popen(["sudo", "env", "-i", "PATH=/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/root/caller", f"DISPLAY={screen}", "LIBGL_ALWAYS_SOFTWARE=1",
+                             "dbus-run-session", APP, mode, device_id, "--password", password], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        got = e.wait_for(test, seconds, 1)
+        time.sleep(keep)
+        return got
+    finally:
+        e.sh(f"sudo pkill -f '^{APP} {mode}'; true")
+        try:
+            proc.wait(20)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+
+
+def task_state(c, device_id, task_id):
+    _, output = c.json("GET", f"/api/panel/fleet/tasks/{task_id}/output")
+    return next((r for r in output.get("runs") or [] if r.get("device_id") == device_id), {})
+
+
+def main(e, c, device_id, password):
+    screen = ":88"
+    e.sh(f"sudo mkdir -p /root/caller; Xvfb {screen} -screen 0 1280x800x24 >/dev/null 2>&1 &")
+    time.sleep(3)
+    person_password = f"Nd-e2e-{random.randrange(10**8, 10**9)}"
+    subprocess.run(["sudo", "chpasswd"], input=f"{e.LINUX_PERSON}:{person_password}\n", text=True, check=True, stdout=subprocess.DEVNULL)
+
+    opened = "Connection opened from|#[0-9]+ Connection opened"
+    refused = "No active console user logged on|nobody is signed in|requires an active desktop session"
+
+    # A session on the open desktop first, so a refusal later isn't the lab's
+    files = caller(e, screen, "--file-transfer", device_id, password, lambda: logged(e, "file transfer|FileTransfer"), 60, 3)
+    e.info("l: a file transfer to the open desktop", files)
+    base = logged(e, refused)
+    e.check("l: nothing is refused for want of a person there", base == 0, base)
+
+    shown, out = e.desktop_session("greeter")
+    e.check("l: the login screen is the active session", shown, out)
+    e.sh(f"sudo loginctl terminate-user {e.LINUX_PERSON}; true")
+    marked = e.wait_for(lambda: [line for line in e.linux_servers() if line.endswith("--logind-session=")], 60, 2)
+    e.check("l: nobody is signed in, and the service's --server is the login screen's", bool(marked), e.linux_servers())
+    time.sleep(15)
+
+    report = e.viewer_session(device_id, password, "login-screen")
+    e.check("l: a session shows the login screen", bool(report.get("frame")), report.get("notes", [])[-3:])
+    for mode, what in (("--file-transfer", "a file transfer"), ("--terminal", "a terminal")):
+        before = logged(e, refused)
+        got = caller(e, screen, mode, device_id, password, lambda: logged(e, refused) > before, 60)
+        e.check(f"l: the computer refuses {what} while nobody is signed in", bool(got), f"{logged(e, refused) - before} refusals")
+    e.check("l: no shell was opened", not e.linux_shells(), e.linux_shells())
+
+    status, answer = c.json("POST", "/api/panel/fleet/tasks", {"name": "E2E waits for a person", "type": "script", "targets": device_id, "schedule_type": "immediate",
+                                                               "schedule_value": "", "script": "echo somebody-is-in", "retries": 0, "timeout_seconds": 60})
+    task_id = answer.get("id")
+    e.check("l: the console takes a task", status == 201 and bool(task_id), f"HTTP {status} {json.dumps(answer)[:200]}")
+    time.sleep(45)
+    state = task_state(c, device_id, task_id)
+    e.check("l: the task waits while nobody is signed in", state.get("status") not in DONE, state.get("status"))
+
+    # Auto login: the caller keeps the person's password for this computer
+    ident = f"peers/{device_id}.toml"
+    folder = e.sh("sudo sh -c 'ls -d /root/caller/.config/neodesk* 2>/dev/null | head -1'")[1].strip()
+    e.check("l: the caller has its settings", bool(folder), folder)
+    # The app seals what it keeps; a plain value is read as one from before
+    e.sh(f"sudo mkdir -p '{folder}/peers'")
+    kept = subprocess.run(["sudo", "tee", f"{folder}/{ident}"], input=f"[options]\nos-password = '{person_password}'\nauto-login = 'Y'\n", text=True, stdout=subprocess.DEVNULL)
+    e.info("l: the caller keeps the person's password", kept.returncode)
+    active = lambda: re.search(rf"Name={e.LINUX_PERSON} .*Active=yes|Active=yes .*Name={e.LINUX_PERSON} ", e.desktop_session("sessions")[1])  # noqa: E731
+    e.check("l: the person isn't signed in before", not active())
+    signed_in = caller(e, screen, "--connect", device_id, password, active, 90, 5)
+    e.check("l: auto login signs the person in at the login screen", bool(signed_in), e.desktop_session("sessions")[1][-400:])
+    done = e.wait_for(lambda: (lambda r: r if r.get("status") in DONE else None)(task_state(c, device_id, task_id)), 240, 3) or task_state(c, device_id, task_id)
+    e.check("l: the task runs once somebody is signed in", "somebody-is-in" in json.dumps(done), json.dumps(done)[:300])
+
+    # An open desktop: a window with the focus notes every key it gets
+    e.sh(f"sudo -u {e.LINUX_PERSON} env DISPLAY=:0 XAUTHORITY=/home/{e.LINUX_PERSON}/.Xauthority sh -c 'nohup xev -event keyboard > /tmp/nd-keys.txt 2>&1 &'")
+    time.sleep(3)
+    typed = lambda: int(e.sh("grep -c KeyPress /tmp/nd-keys.txt")[1].strip().splitlines()[-1] or 0)  # noqa: E731
+    e.wait_for(lambda: [line for line in e.linux_servers() if line.startswith(e.LINUX_PERSON)], 60, 2)
+    before, sessions = typed(), logged(e, opened)
+    caller(e, screen, "--connect", device_id, password, lambda: logged(e, opened) > sessions, 60, 12)
+    e.check("l: the next session reaches the open desktop", logged(e, opened) > sessions, logged(e, opened) - sessions)
+    e.check("l: nothing is typed into the open desktop", typed() == before, f"{typed() - before} keys")
