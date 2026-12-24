@@ -648,7 +648,7 @@ jobs:
         os: [macos-15-intel, xcode-27]
         kind: [silent, password]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 80
     steps:
       - uses: actions/checkout@v5
         with:

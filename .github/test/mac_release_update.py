@@ -8,8 +8,8 @@ KIND=silent: the background service finds the build by itself. This machine
 stands in for GitHub (stand_in_desktop.py, fake_github.py). The released app
 gets the stand-in's key in place of the release key and is signed ad hoc for
 it; the build it updates to keeps its own signature.
-KIND=password: the released app as it is, `--update <dmg>` and the app's own
-privileged script. The password goes into macOS' own dialog; when that takes
+KIND=password: the released app as it is, with its own privileged script, and
+then the new build's script (by_itself). The password goes into macOS' own dialog; when that takes
 no typing, the runner lets the request through without it.
 
 Env: OLD_DMG, NEW_DMG, NEW_VERSION, OLD_SRC (source of the release), KIND, OUT.
@@ -253,11 +253,33 @@ def password(old, identity):
     old_runs_on("the way back", old, identity)
     state.after_way_back(check, info, "the way back", NAME, DAEMON, AGENT)
 
-    # The whole way in the released app itself
+    # Since 1.7.0 the app's own --update <dmg> takes only an image signed with
+    # the release key, so its script gets the image
     log = OUT / "update.log"
-    code = with_password([BIN, "--update", NEW_DMG], log).wait(420)
-    check("the released app's --update ends without an error", code == 0, f"{code} {log.read_text(errors='replace')[-400:]}")
+    code = run(digest, log).wait(420)
+    check("the release's update script ends without an error", code == 0, f"{code} {log.read_text(errors='replace')[-400:]}")
     return 60
+
+
+def by_itself(new, identity):
+    """The new build's own update script, which the update of a release never
+    runs: the new app, started from elsewhere, puts itself over the installed
+    one. First with an app that doesn't come up."""
+    program, what = new_app / "Contents/MacOS" / NAME, "the new build's own way back"
+    holder, log = HoldBack(), OUT / "own-way-back.log"
+    code = with_password([program, "--update"], log).wait(420)
+    ended = holder.end()
+    check(f"{what}: the update failed", code != 0 and ended, f"exit {code}, new apps ended {ended} {log.read_text(errors='replace')[-300:]}")
+    old_runs_on(what, new, identity)
+    state.after_update(check, info, what, NAME, DAEMON, AGENT)
+
+    what, log = "the new build's own update", OUT / "own-update.log"
+    code = with_password([program, "--update"], log).wait(420)
+    check(f"{what}: it ends without an error", code == 0, f"{code} {log.read_text(errors='replace')[-400:]}")
+    old_runs_on(what, new, identity)
+    state.after_update(check, info, what, NAME, DAEMON, AGENT)
+    restarted = sh("sudo", "launchctl", "kickstart", "-k", LABEL)[0] == 0
+    check(f"{what}: the service comes back after a restart", restarted and wait_for(service_running, 60) and device_id() == identity)
 
 
 OUT.mkdir(parents=True, exist_ok=True)
@@ -300,6 +322,8 @@ try:
         check("the updated app's signature verifies", code == 0, out[-300:])
         if state.has_copy(new_app):
             state.after_update(check, info, "after the update", NAME, DAEMON, AGENT, settle=KIND == "password")
+            if KIND == "password":
+                by_itself(new, identity)
         else:
             info("this build's service runs from /Applications", state.started_by(DAEMON))
 finally:

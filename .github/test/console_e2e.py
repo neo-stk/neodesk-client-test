@@ -4135,7 +4135,12 @@ def mac_daemon_state():
     _, out = run(["sudo", "launchctl", "print", mac_daemon_label()], 30)
     state = re.search(r"^\s*state = (\S+)", out, re.M)
     program = re.search(r"^\s*program = (.+)$", out, re.M)
-    return (state.group(1) if state else "", program.group(1).strip() if program else "")
+    program = program.group(1).strip() if program else ""
+    pid = re.search(r"^\s*pid = (\d+)", out, re.M)
+    if pid:
+        # launchd's program may be one that starts the service and becomes it
+        program = run(["ps", "-o", "args=", "-p", pid.group(1)], 30)[1].strip()
+    return (state.group(1) if state else "", program)
 
 
 def mac_processes():

@@ -45,11 +45,16 @@ def after_update(check, info, prefix, name, daemon, agent, settle=False):
     service has removed the copy the update replaced (15 minutes)."""
     copy = copy_folder(name) / f"{name}.app"
     program = f"{copy}/Contents/MacOS/service"
-    check(f"{prefix}: launchd starts the service from the copy", started_by(daemon)[:1] == [program], started_by(daemon))
+    # A small program outside the copy, which becomes the service in it
+    starter = copy_folder(name).parent / "service"
+    check(f"{prefix}: launchd starts the service from the copy", started_by(daemon) == [str(starter), "--start", program], started_by(daemon))
+    _, rights = sh("stat", "-f", "%Su %Lp", starter)
+    code, out = sh("sudo", "cmp", starter, program)
+    check(f"{prefix}: what launchd starts is the copy's service, and only root can change it", code == 0 and rights.split() == ["root", "755"], f"{rights} {out}")
     check(f"{prefix}: launchd starts the agent from the copy", started_by(agent) == [program, "--agent"], started_by(agent))
 
     def state():
-        _, stat = sh("stat", "-f", "%m %N", daemon, agent, copy)
+        _, stat = sh("stat", "-f", "%m %N", daemon, agent, copy, starter)
         return stat, [p for p in processes(name) if p.endswith("/service")]
 
     before = state()
@@ -70,6 +75,10 @@ def after_update(check, info, prefix, name, daemon, agent, settle=False):
     time.sleep(130)
     now = state()
     check(f"{prefix}: two minutes later the service and the launchd files are the same", now == before, f"{before} / {now}")
+    label = Path(daemon).stem
+    _, disabled = sh("sudo", "launchctl", "print-disabled", "system")
+    line = [entry.strip() for entry in disabled.splitlines() if f'"{label}"' in entry]
+    check(f"{prefix}: the service starts with the Mac", not any(entry.endswith(("disabled", "true")) for entry in line), line)
     if settle:
         until = time.monotonic() + 960
         while beside() and time.monotonic() < until:
