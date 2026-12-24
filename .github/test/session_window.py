@@ -8,12 +8,24 @@ starts later than that has to stay up, with its window on the person's screen;
 a request without a password shows up there and can be accepted; and the
 whiteboard draws the caller's pointer.
 
+E2E_MODE=burst (oldburst with the released version) measures something else:
+how often a long connection through a tunnel, such as Remote Desktop, ends
+because 20 short ones arrive in the same moment. Each starts a session window
+of its own, and one that quits can take the long connection with it.
+
 `e` is console_e2e itself, whose checks, server and helpers this uses.
 """
 
+import collections
+import concurrent.futures
+import http.server
 import re
+import socket
+import socketserver
 import subprocess
+import threading
 import time
+import urllib.request
 
 from signin_screen import APP, prepare_caller, start_caller, stop_caller
 
@@ -62,6 +74,87 @@ def pixels(e, path, crop):
     return {(int(x), int(y)): (int(r), int(g), int(b)) for x, y, r, g, b in re.findall(r"^(\d+),(\d+): \((\d+),(\d+),(\d+)", out, re.M)}
 
 
+class Echo(socketserver.BaseRequestHandler):
+    def handle(self):
+        while data := self.request.recv(64):
+            self.request.sendall(data)
+
+
+class Page(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"PAGE")
+
+    def log_message(self, *args):
+        pass
+
+
+def long_connection(start, seconds):
+    """How long a connection that says something twice a second stays usable."""
+    start.wait()
+    began = time.time()
+    try:
+        with socket.create_connection(("127.0.0.1", 18090), 10) as s:
+            s.settimeout(10)
+            while time.time() - began < seconds:
+                s.sendall(b"ping")
+                if not s.recv(64):
+                    return "ended", round(time.time() - began, 1)
+                time.sleep(0.5)
+    except OSError as error:
+        return type(error).__name__, round(time.time() - began, 1)
+    return "stayed", seconds
+
+
+def short_connection(start):
+    start.wait()
+    try:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        return opener.open("http://127.0.0.1:18080/", timeout=30).read() == b"PAGE"
+    except OSError:
+        return False
+
+
+def burst(e, device_id, password, keep, rounds=25, shorts=20):
+    for port, handler in ((8080, Page), (9090, Echo)):
+        server = socketserver.ThreadingTCPServer(("127.0.0.1", port), handler, bind_and_activate=False)
+        server.allow_reuse_address = server.daemon_threads = True
+        server.request_queue_size = 64
+        server.server_bind()
+        server.server_activate()
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    keep('port_forwards = [[18080, "", 8080], [18090, "", 9090]]')
+    proc = start_caller(SCREEN, "--port-forward", device_id, "--password", password)
+    try:
+        listening = e.wait_for(lambda: len(e.sh("ss -ltnH '( sport = :18080 or sport = :18090 )'")[1].split("\n")) > 2, 40, 1)
+        e.check("w: both tunnels are open", bool(listening))
+        time.sleep(3)
+        ends, short, slowest = collections.Counter(), 0, []
+        for _ in range(rounds):
+            # Each round starts without a session window and with a server that stays
+            e.wait_for(lambda: not pids(e, "--cm"), 30, 0.5)
+            time.sleep(2)
+            e.wait_for(lambda: len(pids(e, "--server")) == 1, 20, 1)
+            start = threading.Event()
+            with concurrent.futures.ThreadPoolExecutor(shorts + 1) as pool:
+                long = pool.submit(long_connection, start, 8)
+                others = [pool.submit(short_connection, start) for _ in range(shorts)]
+                start.set()
+                how, seconds = long.result()
+                short += sum(o.result() for o in others)
+            ends[how] += 1
+            if how != "stayed":
+                slowest.append(seconds)
+        said = e.sh("sudo sh -c 'cat /home/*/.local/share/logs/*/server/*.log' | tr -d '\\000' | grep -oE 'Connection closed: .*' | sort | uniq -c | sort -rn | head -6")[1]
+        e.info("w: how the long connections ended", f"{dict(ends)} of {rounds}, those that ended did after {slowest} s")
+        e.info("w: short connections that got their page", f"{short} of {rounds * shorts}")
+        e.info("w: what the computer says about the ends", " | ".join(said.split("\n")))
+        e.check("w: a long connection survives short ones beside it", ends["stayed"] == rounds, dict(ends))
+    finally:
+        stop_caller(e, proc, "--port-forward")
+
+
 def main(e, c, device_id, password):
     e.sh("command -v xdotool || sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xdotool")
     # The whiteboard needs a library the package doesn't ask for
@@ -71,6 +164,9 @@ def main(e, c, device_id, password):
 
     def keep(settings):
         subprocess.run(["sudo", "tee", f"{folder}/peers/{device_id}.toml"], text=True, stdout=subprocess.DEVNULL, input=f"{settings}\n[info]\nplatform = 'Linux'\n")
+
+    if "burst" in e.MODE:
+        return burst(e, device_id, password, keep)
 
     def old_enough():
         """The server process, once it is older than the service's minute."""

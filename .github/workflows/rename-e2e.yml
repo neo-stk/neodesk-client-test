@@ -865,7 +865,7 @@ jobs:
         if: matrix.part == 'linux-desktop' || matrix.part == 'linux-sealing' || matrix.part == 'linux-login' || matrix.part == 'linux-session'
         run: |
           set -euo pipefail
-          if [ "${{ matrix.mode }}" = old ]; then  # linux-login with the released version, to tell the app's fault from the test's
+          if [ "${{ startsWith(matrix.mode, 'old') }}" = true ]; then  # with the released version, to tell the app's fault from the test's
             gh release download "${{ inputs.old_desktop }}" -R "$SRC" -D run-desktop -p "neodesk-*-linux-x86_64.deb"
           else
             gh run download "${{ inputs.desktop_run }}" -R "$SRC" -p "neodesk-*-x86_64.deb" -D run-desktop

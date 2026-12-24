@@ -3537,7 +3537,7 @@ def linux_terminal(device_id, password, test):
 def build_under_test(version):
     """An installed app updates itself to the published release when it can
     reach it, and the rest of the part would test that one."""
-    if MODE == "old":  # the released version, on purpose
+    if MODE.startswith("old"):  # the released version, on purpose
         info("the installed app is the released one", version)
         return
     check("the installed app is the build under test, no published release", "-dev." in version, version)
