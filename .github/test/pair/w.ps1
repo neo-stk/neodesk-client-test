@@ -1,5 +1,7 @@
 # The Windows side: w.ps1 <action> [arguments]. Texts go through files, UTF-8.
 param([string]$a, [string]$p1, [string]$p2, [string]$p3, [string]$p4, [string]$p5)
+# Started from the Linux side, Windows PowerShell inherits PowerShell 7's module folders and loads modules it can't use
+$env:PSModulePath = "$env:ProgramFiles\WindowsPowerShell\Modules;$env:SystemRoot\System32\WindowsPowerShell\v1.0\Modules"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 $app = "$env:ProgramFiles\NeoDesk Desktop\neodesk.exe"; $svc = "$env:ProgramFiles\NeoDesk Headless\neodesk.exe"
 function Use-Kb {
