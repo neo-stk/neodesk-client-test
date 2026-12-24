@@ -13,12 +13,12 @@ two='[18080, "", 8080], [18081, "", 8081]'; pages="18080=PAGE 18081=OTHER"
 P2="${P}2"
 changed(){ (rm -f /tmp/first; $2 18080 >/tmp/first 2>/dev/null) & sleep 7; $3 $P; for _ in $(seq 20); do [ -s /tmp/first ] && break; sleep 1; done
  eq "$(cat /tmp/first)" PAGE "$1: a tunnel opens with the password the caller typed"; $4 $P2 >/dev/null; sleep 4
- for _ in 1 2 3 4 5 6; do timeout 3 $2 18080 >/dev/null 2>&1; done; (rm -f /tmp/second; $2 18080 >/tmp/second 2>/dev/null) & sleep 7; shot "tunnels-changed-${1// /-}"
+ for _ in 1 2 3 4 5 6; do $2 18080 3 >/dev/null 2>&1; done; (rm -f /tmp/second; $2 18080 >/tmp/second 2>/dev/null) & sleep 7; shot "tunnels-changed-${1// /-}"
  [ -s /tmp/second ] && rec "FAIL $1: the old password still opens the tunnel: $(cat /tmp/second)" || rec "PASS $1: the old password opens nothing"
  $3 $P2; for _ in $(seq 20); do [ -s /tmp/second ] && break; sleep 1; done; eq "$(cat /tmp/second)" PAGE "$1: after the change the caller is asked and the new password works"
- eq "$(timeout 30 $2 18081)" OTHER "$1: the next connection needs no question"; $4 $P >/dev/null; sleep 3; }
-lget_(){ curl -s -m 60 http://127.0.0.1:$1/m.txt; }; lanswer(){ x "w=\$(xdotool search --onlyvisible --name $WID | tail -1); xdotool windowactivate \$w; sleep .5; xdotool type --delay 40 $1; xdotool key Return"; }; lset(){ nd --password $1; }
-wget2(){ (cd $T; timeout 70 curl.exe -s -m 60 http://127.0.0.1:$1/m.txt </dev/null | tr -d '\r'); }; wanswer(){ w answer $LID $1; }; wset(){ w nd password $1; }
+ eq "$($2 18081 30)" OTHER "$1: the next connection needs no question"; $4 $P >/dev/null; sleep 3; }
+lget_(){ curl -s -m ${2:-60} http://127.0.0.1:$1/m.txt; }; lanswer(){ x "w=\$(xdotool search --onlyvisible --name $WID | tail -1); xdotool windowactivate \$w; sleep .5; xdotool type --delay 40 $1; xdotool key Return"; }; lset(){ nd --password $1; }
+wget2(){ (cd $T; timeout 70 curl.exe -s -m ${2:-60} http://127.0.0.1:$1/m.txt </dev/null | tr -d '\r'); }; wanswer(){ w answer $LID $1; }; wset(){ w nd password $1; }
 # Linux calls, Windows is the computer
 ltun(){ lend; d=$(ls -d /home/lab/.config/*eo[dD]esk* | head -1); mkdir -p "$d/peers"; printf "port_forwards = [$1]\n[info]\nplatform = 'Windows'\n" > "$d/peers/$WID.toml"; chown -R lab:lab "$d"
  bgl "neodesk --port-forward $WID --password $P"; for _ in $(seq 25); do [ "$(ss -ltn | grep -cE '127.0.0.1:(1808[01]|13389) ')" = $2 ] && break; sleep 1; done; sleep 2; [ "$(ss -ltn | grep -cE '127.0.0.1:(1808[01]|13389) ')" = $2 ] && rec "PASS Linux to Windows: $2 tunnels are open" || rec "FAIL Linux to Windows: not $2 tunnels"; }
