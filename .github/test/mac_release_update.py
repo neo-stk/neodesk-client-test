@@ -20,6 +20,7 @@ Env: OLD_DMG, NEW_DMG, NEW_VERSION, OLD_SRC (source of the release), KIND, OUT.
 import hashlib
 import json
 import os
+import plistlib
 import re
 import shutil
 import subprocess
@@ -135,21 +136,42 @@ class HoldBack:
 
 # --- the released app -------------------------------------------------------
 
-def trust_stand_in(key):
+def trust_stand_in(key, app=APP, sign_as=()):
     """The release takes the stand-in's signatures: the key goes into the
-    library and the service, and both need a signature again to start."""
+    library and the service, and both need a signature again to start.
+    Without a key the app is only signed anew."""
     entitlements = WORK / "entitlements.plist"
-    entitlements.write_bytes(subprocess.run(["codesign", "-d", "--entitlements", "-", "--xml", str(APP)], capture_output=True).stdout)
-    parts = [APP / "Contents/Frameworks/liblibrustdesk.dylib", APP / "Contents/MacOS/service"]
-    for part in parts:
+    entitlements.write_bytes(subprocess.run(["codesign", "-d", "--entitlements", "-", "--xml", str(app)], capture_output=True).stdout)
+    parts = [app / "Contents/Frameworks/liblibrustdesk.dylib", app / "Contents/MacOS/service"]
+    for part in parts if key else []:
         code, out = sh(sys.executable, HERE / "stand_in_desktop.py", "trust", part, key)
         if not check(f"the release's {part.name} takes the stand-in's key", code == 0, out.strip()):
             sys.exit(1)
-    for part in (*parts, APP):
-        more = ["--entitlements", entitlements] if part == APP and entitlements.stat().st_size else []
+    for part in (*parts, app):
+        more = ["--entitlements", entitlements] if part == app and entitlements.stat().st_size else list(sign_as)
         code, out = sh("codesign", "--force", "--sign", "-", *more, part)
         if code:
             sys.exit(f"codesign {part}: {out}")
+
+
+def next_version():
+    """The old build once more as a higher version: only its Info.plist and
+    its signatures differ. What it says about itself (--version) stays."""
+    global NEW_DMG, NEW_VERSION
+    NEW_VERSION = re.sub(r"^(\d+\.\d+\.)(\d+).*", lambda m: f"{m[1]}{int(m[2]) + 1}", OLD_DMG.name.removeprefix("neodesk-"))
+    folder = WORK / "next"
+    app = folder / f"{NAME}.app"
+    folder.mkdir()
+    take_app(OLD_DMG, app)
+    info_plist = app / "Contents/Info.plist"
+    values = plistlib.loads(info_plist.read_bytes())
+    values.update(NDVersion=NEW_VERSION, CFBundleShortVersionString=NEW_VERSION)
+    info_plist.write_bytes(plistlib.dumps(values))
+    trust_stand_in(None, app, ("--identifier", "neodesk.next"))
+    (WORK / "next-dmg").mkdir()
+    NEW_DMG = WORK / "next-dmg" / f"neodesk-{NEW_VERSION}-macos-{os.uname().machine.replace('arm64', 'aarch64')}.dmg"
+    code, out = sh("hdiutil", "create", "-volname", NAME, "-srcfolder", folder, "-format", "UDZO", NEW_DMG, timeout=400)
+    check(f"the old build becomes {NEW_VERSION}", code == 0, out[-300:])
 
 
 def stand_in(key):
@@ -289,6 +311,10 @@ def by_itself(new, identity):
 
 
 OUT.mkdir(parents=True, exist_ok=True)
+key = WORK / "key"
+AGAIN = KIND == "trial" and OLD_DMG.name == NEW_DMG.name
+if AGAIN:
+    next_version()
 check("the build is above the release", NEW_VERSION.split("-")[0] != re.search(r"\d+\.\d+\.\d+", OLD_DMG.name).group(0), f"{OLD_DMG.name} / {NEW_VERSION}")
 new_app = WORK / f"{NAME}.app"
 take_app(NEW_DMG, new_app)
@@ -296,7 +322,6 @@ new, SERVER = programs(new_app), None
 sh("sudo", "rm", "-rf", APP)
 take_app(OLD_DMG, APP)
 if KIND != "password":
-    key = WORK / "key"
     SERVER = stand_in(key)
     trust_stand_in(key)
 sh("sudo", "xattr", "-cr", APP)
@@ -321,10 +346,13 @@ try:
         check("--write-plists stays well below the 60 seconds the old scripts give it", took and max(took) < 40, took)
     if done and KIND == "trial":
         # At once: the trial has begun
-        state.on_trial(check, info, "after the update", NAME, DAEMON, old_service, service_log)
+        # The repacked build takes itself for the old one and would update again
+        state.on_trial(check, info, "after the update", NAME, DAEMON, old_service, service_log,
+                       lambda: AGAIN and cli("--option", "allow-auto-update", "N"))
     if done:
         time.sleep(20)
-        check(f"the app reports {NEW_VERSION}", cli("--version") == NEW_VERSION, cli("--version"))
+        reports = re.sub(r"-macos-.*", "", OLD_DMG.name.removeprefix("neodesk-")) if AGAIN else NEW_VERSION
+        check(f"the app reports {reports}", cli("--version") == reports, cli("--version"))
         check("the app keeps its ID", device_id() == identity)
         check("a setting is kept", cli("--option", "updater-test-marker") == "kept")
         check("no update image stays mounted", not images(), images())

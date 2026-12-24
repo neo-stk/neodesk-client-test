@@ -55,7 +55,7 @@ def after_update(check, info, prefix, name, daemon, agent, settle=False):
 
     def state():
         _, stat = sh("stat", "-f", "%m %N", daemon, agent, copy, starter)
-        return stat, [p for p in processes(name) if p.endswith("/service")]
+        return stat, [p for p in processes(name) if p.split(None, 2)[2] == program]
 
     before = state()
     check(f"{prefix}: root's service runs from the copy", len(before[1]) == 1 and before[1][0].split(None, 2)[1:] == ["root", program], before[1])
@@ -86,7 +86,7 @@ def after_update(check, info, prefix, name, daemon, agent, settle=False):
         check(f"{prefix}: the service removes the copy before it within 15 minutes", not beside() and state() == before, beside())
 
 
-def on_trial(check, info, prefix, name, daemon, old_service, log):
+def on_trial(check, info, prefix, name, daemon, old_service, log, waited=lambda: None):
     """An update over an existing copy: the new version is on trial for five
     minutes. Until then the one before stays, and so does the program that
     looks after both. Meanwhile the silent update waits."""
@@ -94,7 +94,8 @@ def on_trial(check, info, prefix, name, daemon, old_service, log):
     program, starter = f"{folder / name}.app/Contents/MacOS/service", folder.parent / "service"
     beside = lambda: sorted(f for f in sh("sudo", "ls", "-A", folder)[1].split("\n")[:-1] if f != f"{name}.app")  # noqa: E731
     digest = lambda path: sh("sudo", "shasum", "-a", "256", path)[1].split(" ")[0]  # noqa: E731
-    service = lambda: [p for p in processes(name) if p.endswith("/service")]  # noqa: E731
+    # Not the shell beside it, which looks after the trial
+    service = lambda: [p for p in processes(name) if p.split(None, 2)[2] == program]  # noqa: E731
     first = service()
     check(f"{prefix}: launchd starts the service from the copy", started_by(daemon) == [str(starter), "--start", program], started_by(daemon))
     check(f"{prefix}: root's service runs from the copy", len(first) == 1 and first[0].split(None, 2)[1:] == ["root", program], first)
@@ -109,6 +110,7 @@ def on_trial(check, info, prefix, name, daemon, old_service, log):
         return lines
 
     check(f"{prefix}: the silent update waits for the trial", said(waits, 150), log().splitlines()[-4:])
+    waited()
     ended = said(stays, 480)
     check(f"{prefix}: the trial ends well", ended, ended[-1:] or log().splitlines()[-4:])
     time.sleep(20)
