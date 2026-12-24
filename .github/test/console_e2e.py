@@ -145,6 +145,8 @@ import zipfile
 from contextlib import contextmanager
 from pathlib import Path
 
+import mac_copy_state
+
 PART = os.environ["E2E_PART"]
 MODE = os.environ.get("E2E_MODE", "fresh")
 # The long parts also run in pieces, one job each, which together do what
@@ -4041,6 +4043,7 @@ MAC_DAEMON = "system/sk.neode.neodesk_service"
 MAC_OWN_DAEMON = "system/sk.neode.neodesk-companion_service"
 MAC_OWN_PLIST = Path("/Library/LaunchDaemons/sk.neode.neodesk-companion_service.plist")
 MAC_SHARED_PLIST = Path("/Library/LaunchDaemons/sk.neode.neodesk_service.plist")
+MAC_OWN_AGENT = Path("/Library/LaunchAgents/sk.neode.neodesk-companion_server.plist")
 
 
 def mac_daemon_label():
@@ -4067,6 +4070,10 @@ def mac_own_jobs(prefix, device_id):
     _, agents = run(["sh", "-c", "launchctl list | grep -i neodesk"], 30)
     info(f"{prefix}: the person's launchd jobs", agents.strip().splitlines())
     check(f"{prefix}: the shared agent is gone and the own agent runs", "sk.neode.neodesk-companion_server" in agents and "sk.neode.neodesk_server" not in agents, agents.strip())
+    if mac_copy_state.has_copy(MAC_APP):
+        mac_copy_state.after_update(check, info, prefix, "NeoDesk Companion", MAC_OWN_PLIST, MAC_OWN_AGENT)
+
+
 # The target of the macOS embedded build: this runner's.
 MAC_TARGET = {"platform": "macos", "arch": "arm64" if os.uname().machine == "arm64" else "x64", "format": "portable"} if MAC else {}
 
@@ -4218,6 +4225,8 @@ def mac_update_faults(prefix, new_dmg, old_programs, device_id):
         healthy = wait_for(lambda: "Rollback daemon and agents verified healthy" in verdict(), 180, 5)
         check(f"{prefix}: the rollback found the old service and agent healthy", bool(healthy), verdict().splitlines()[-6:])
         mac_old_app_runs_on(prefix, "a rollback", old_programs, device_id)
+        if run(["sudo", "test", "-d", str(mac_copy_state.copy_folder("NeoDesk Companion"))], 30)[0] == 0:
+            mac_copy_state.after_way_back(check, info, f"{prefix}: a rollback", "NeoDesk Companion", MAC_OWN_PLIST, MAC_OWN_AGENT)
     finally:
         stop.write_text("")
         holder.wait(30)
@@ -4283,6 +4292,7 @@ def mac_update_generic(c):
         status, _, body = fetch(f"{base}/api/companion-update/generic/latest/{name}")
         want = (release_dir(COMPANION_NEXT_TAG) / name).read_bytes()
         check(f"{prefix}: {base} serves the newest release's signed {name} under latest", status == 200 and body == want, f"HTTP {status} {len(body)} bytes")
+    timer = mac_copy_state.PlistTimer()
     if MODE == "faults" and new_dmg:
         mac_update_faults(prefix, new_dmg, old_programs, device_id)
     t0 = time.monotonic()
@@ -4309,6 +4319,9 @@ def mac_update_generic(c):
     check(f"{prefix}: the server sees the updated Companion online", online(device_id), short(peer(device_id), ("id", "last_online", "hostname")))
     beside, mounted = [p.name for p in MAC_APP.parent.glob("NeoDesk Companion.app.*")], mac_update_images()
     check(f"{prefix}: the update leaves no backup beside the app and no image mounted", not beside and not mounted, f"{beside} {mounted}")
+    took = timer.end()
+    info(f"{prefix}: seconds each --write-plists of the new build ran", took)
+    check(f"{prefix}: --write-plists stays well below the 60 seconds the update of 1.0.1 gives it", took and max(took) < 40, took)
     if new_dmg:
         mac_notarised(f"{prefix}: the Companion the root service installed", MAC_APP, release_dir(COMPANION_NEXT_TAG) / new_dmg["name"])
     info(f"{prefix}: processes after the update", mac_processes())
