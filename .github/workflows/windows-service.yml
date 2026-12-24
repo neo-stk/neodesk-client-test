@@ -27,6 +27,12 @@ on:
         description: "Test the app's windows"
         type: boolean
         default: true
+      companion_run:
+        description: "A run of the Companion release workflow, for the support invites (empty: not tested)"
+        default: ""
+      server:
+        description: "NeoDesk server release for the support invites"
+        default: v4.3.1
 permissions:
   contents: read
   actions: read
@@ -96,4 +102,33 @@ jobs:
         if: always()
         with:
           name: window
+          path: out
+
+  invite:
+    if: inputs.companion_run != ''
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: .github/test
+      - name: Fetch both apps and the server
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh run download "${{ inputs.desktop_run }}" -R "$SRC" -n neodesk-windows-installers-x86_64 -D desktop
+          gh run download "${{ inputs.companion_run }}" -R "$SRC" -n neodesk-windows-installers-x86_64 -D companion
+          gh release download "${{ inputs.server }}" -R neodeskapp/neodesk -D server -p neodesk-server-windows-amd64.exe
+          echo "DESKTOP_MSI=$(cygpath -w "$(ls "$PWD"/desktop/neodesk-*x86_64.msi | head -1)")" >> "$GITHUB_ENV"
+          echo "COMPANION_MSI=$(cygpath -w "$(ls "$PWD"/companion/neodesk-*x86_64.msi | head -1)")" >> "$GITHUB_ENV"
+          echo "SERVER_EXE=$(cygpath -w "$PWD/server/neodesk-server-windows-amd64.exe")" >> "$GITHUB_ENV"
+      - name: Support invites with both apps and with each alone
+        shell: powershell
+        env:
+          OUT: ${{ github.workspace }}\out
+        run: ./.github/test/windows-invite.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: invite
           path: out
