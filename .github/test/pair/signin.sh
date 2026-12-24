@@ -10,7 +10,7 @@ auto-login = 'Y'"
  w receiver-clear; before=$(cat $T/typed.txt 2>/dev/null)
  bgl "neodesk --connect $WID --password $P"; sleep 15; win_in "auto login, open desktop"; sleep 6
  eq "$(cat $T/typed.txt)" "$before" "auto login types nothing into an open desktop"; lend
- w lock; for _ in $(seq 10); do locked && break; sleep 1; done
+ w lock-like-windows-11; w lock; for _ in $(seq 10); do locked && break; sleep 1; done
  locked && rec "PASS Windows shows its lock screen" || rec "FAIL Windows doesn't lock"
  bgl "neodesk --connect $WID --password $P"; for _ in $(seq 25); do sleep 2; locked || break; done; shot auto-login
  locked && rec "FAIL auto login: Windows is still locked" || rec "PASS auto login unlocks Windows"; lend

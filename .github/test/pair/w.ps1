@@ -29,6 +29,8 @@ switch ($a) {
   'screens' { ([Windows.Forms.Screen]::AllScreens | ForEach-Object { "$($_.Bounds.Width)x$($_.Bounds.Height)" }) -join ' ' }
   'procs' { Get-CimInstance Win32_Process -Filter "Name='neodesk.exe'" | ForEach-Object { "$($_.SessionId) $($_.CommandLine)" } }
   'tree' { Get-ChildItem -LiteralPath $p1 -Recurse -Force | ForEach-Object { $n = $_.FullName.Substring($p1.Length).Replace('\', '/'); if ($_.PSIsContainer) { "$n/" } else { "$n " + ([BitConverter]::ToString([Security.Cryptography.MD5]::Create().ComputeHash([IO.File]::ReadAllBytes($_.FullName))) -replace '-').ToLower() } } | Set-Content -Encoding utf8 $p2 }
+  'lock-like-windows-11' { # Windows Server asks for Ctrl+Alt+Delete at its lock screen
+    Set-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System DisableCAD 1 -Type DWord }
   'lock' { rundll32.exe user32.dll,LockWorkStation }
   'locked' { $me = (Get-Process -Id $PID).SessionId; if (Get-Process LogonUI -ErrorAction SilentlyContinue | Where-Object SessionId -eq $me) { 'yes' } else { 'no' } }
   'account-password' { Set-LocalUser -Name $env:USERNAME -Password (ConvertTo-SecureString ([IO.File]::ReadAllText($p1)) -AsPlainText -Force) }
