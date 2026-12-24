@@ -51,6 +51,22 @@ public static class NdTop {
     $q = @(Get-CimInstance Win32_Process -Filter "Name='RuntimeBroker_neodesk.exe'"); $b = [Windows.Forms.Screen]::PrimaryScreen.Bounds
     $w = @([NdTop]::Shown()); $full = $w -contains "$($b.Width)x$($b.Height)"
     "$(if ($full) { 'shown' } else { 'hidden' }), windows: $($w -join ' '), screen $($b.Width)x$($b.Height), program: $(if ($q) { $q.CommandLine -join ' ' } else { 'none' })" }
+  'rdp-on' { # Remote Desktop for a person of its own, whose password is in the file
+    Set-ItemProperty 'HKLM:\System\CurrentControlSet\Control\Terminal Server' fDenyTSConnections 0; Enable-NetFirewallRule -DisplayGroup 'Remote Desktop' -ErrorAction SilentlyContinue
+    $c = [ADSI]'WinNT://.'; $u = $c.Create('User', 'ndrdp'); $u.SetPassword([IO.File]::ReadAllText($p1)); $u.SetInfo(); ([ADSI]'WinNT://./Administrators,group').Add('WinNT://./ndrdp,user'); "rdp: $((Get-Service TermService).Status)" }
+  'rdp-sessions' { $l = @(quser 2>$null) | Where-Object { $_ -match "^[> ]$p1\s" }; if ($l -match 'rdp-tcp#\d+\s+\d+\s+Active') { "Active $(($l | Select-Object -First 1).Trim() -replace '\s+', ' ')" } else { "none $l" } }
+  'rdp-end' { Get-Process mstsc -ErrorAction SilentlyContinue | Stop-Process -Force; @(quser 2>$null) | Where-Object { $_ -match "^[> ]$p1\s" } | ForEach-Object { if ($_ -match '\s(\d+)\s+(Active|Disc)') { logoff $Matches[1] } } }
+  'mstsc' { cmdkey /generic:TERMSRV/localhost "/user:$env:COMPUTERNAME\$p2" "/pass:$([IO.File]::ReadAllText($p3))" | Out-Null; reg add 'HKCU\Software\Microsoft\Terminal Server Client' /v AuthenticationLevelOverride /t REG_DWORD /d 0 /f | Out-Null
+    Start-Process mstsc "/v:localhost:$p1 /w:900 /h:600" }
+  'web' { Start-Process -WindowStyle Hidden (Get-ChildItem C:\hostedtoolcache\windows\Python\3.*\x64\python.exe | Select-Object -Last 1).FullName "-m http.server $p1 --bind 127.0.0.1 --directory $p2" }
+  'web-end' { Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object { $_.CommandLine -match 'http.server 808' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force } }
+  'fetch' { (curl.exe -s "http://127.0.0.1:$p1/m.txt" | Out-String).Trim() }
+  'burst' { & (Get-ChildItem C:\hostedtoolcache\windows\Python\3.*\x64\python.exe | Select-Object -Last 1).FullName C:\t\wl\burst.py $p1 $p2 $p3 $p4 }
+  'ports' { @(Get-NetTCPConnection -State Listen -LocalAddress 127.0.0.1 -ErrorAction SilentlyContinue | Where-Object { $_.LocalPort -in 18080, 18081, 13389 }).Count }
+  'peer' { # what the person's app keeps for that computer
+    $d = Get-ChildItem "$env:APPDATA\NeoDesk*" -Directory | Select-Object -First 1; if (-not $d) { $d = New-Item -ItemType Directory "$env:APPDATA\NeoDesk Desktop" }
+    New-Item -ItemType Directory -Force "$($d.FullName)\config\peers" | Out-Null; Copy-Item $p2 "$($d.FullName)\config\peers\$p1.toml" -Force; "$($d.FullName)" }
+  'start2' { Start-Process -FilePath $app -ArgumentList "--$p1 $p2 --password $p3" }
   'receiver' {
     $f = New-Object Windows.Forms.Form; $f.Text = 'receiver'; $f.StartPosition = 'Manual'; $f.Left = 0; $f.Top = 330; $f.Width = 700; $f.Height = 380; $f.TopMost = $true
     $t = New-Object Windows.Forms.TextBox; $t.Multiline = $true; $t.Dock = 'Fill'; $t.Text = ''; $f.Controls.Add($t); $script:up = 0; $script:down = 0
