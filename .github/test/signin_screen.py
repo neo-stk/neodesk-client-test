@@ -104,6 +104,10 @@ def main(e, c, device_id, password):
     e.check("l: the caller had a password to type and left it", logged(e, "Auto login skipped, the device is at an open desktop") > 0)
     e.check("l: nothing is typed into the open desktop", typed() == keys, f"{typed() - keys} keys")
 
+    # The login window offers whoever signed in there last; without anybody
+    # it's an account of the runner's
+    state = "/var/lib/lightdm/.cache/lightdm-gtk-greeter"
+    e.sh(f"sudo mkdir -p {state}; printf '[greeter]\\nlast-user={e.LINUX_PERSON}\\n' | sudo tee {state}/state; sudo chown -R lightdm: /var/lib/lightdm/.cache")
     shown, out = e.desktop_session("greeter")
     e.check("l: the login screen is the active session", shown, out)
     e.sh(f"sudo loginctl terminate-user {e.LINUX_PERSON}; true")
