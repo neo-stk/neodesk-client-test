@@ -70,6 +70,9 @@ public static class NdTop {
   'answer' { # types into the app's window with this in its title, then Enter
     $q = Get-Process neodesk -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like "*$p1*" } | Select-Object -First 1; if (-not $q) { 'no window'; break }
     $front = (New-Object -ComObject WScript.Shell).AppActivate($q.Id); Start-Sleep -Milliseconds 800
+    # Into the dialog's field, which is a little above the middle of the 1024x768 screen
+    Add-Type -Namespace Nd -Name Ms -MemberDefinition '[DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e);'
+    [Windows.Forms.Cursor]::Position = New-Object Drawing.Point 512, 371; Start-Sleep -Milliseconds 200; [Nd.Ms]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); [Nd.Ms]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 500
     foreach ($c in $p2.ToCharArray()) { [Windows.Forms.SendKeys]::SendWait([string]$c); Start-Sleep -Milliseconds 40 }; [Windows.Forms.SendKeys]::SendWait('{ENTER}'); "typed, in front: $front" }
   'receiver-end' { Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -match 'w\.ps1"? receiver' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force } }
   'receiver' {
