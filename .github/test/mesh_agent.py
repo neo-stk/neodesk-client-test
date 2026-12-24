@@ -4,7 +4,9 @@ terminal and its files, and shows its desktop in the console's viewer, which
 clicks and types in a window. The Windows agent is installed as its service,
 as people have it.
 
-Env: SERVER (the server's program), AGENT (MeshService64.exe), OUT."""
+Env: SERVER (the server's program), AGENT (MeshService64.exe), OUT, and to try
+a terminal on Windows CORE (the server's neocore.js) and MODULE (MeshCentral's
+win-virtual-terminal.js), which the server then sends together."""
 import hashlib
 import http.cookiejar
 import json
@@ -130,6 +132,13 @@ def start_server():
     env = {k: v for k, v in os.environ.items() if k not in ("GH_TOKEN", "GITHUB_TOKEN")}
     env.update(DATA_DIR=str(WORK / "console"), MESH_ENABLED="Y", HTTPS_ENABLED="Y", SSL_CERT_PATH=str(WORK / "cert.pem"), SSL_KEY_PATH=str(WORK / "key.pem"),
                MESH_WEB_CERT_FILE=str(WORK / "cert.pem"))
+    if os.environ.get("MODULE"):
+        assets = WORK / "assets"
+        assets.mkdir(exist_ok=True)
+        module = json.dumps(Path(os.environ["MODULE"]).read_text(encoding="utf-8"))
+        core = Path(os.environ["CORE"]).read_text(encoding="utf-8")
+        (assets / "neocore.js").write_text(f"{core}\nif (process.platform === 'win32') {{ addModule('win-virtual-terminal', {module}); }}\n", encoding="utf-8", newline="\n")
+        env["MESH_ASSETS_DIR"] = str(assets)
     log = (WORK / "server.log").open("ab")
     server = subprocess.Popen([os.environ["SERVER"], "-init-admin-pass", PASSWORD, "-db", "db.sqlite3", "-key-file", "id_ed25519", "-relay-servers", "127.0.0.1"],
                               cwd=WORK, env=env, stdout=log, stderr=subprocess.STDOUT)
@@ -265,15 +274,13 @@ def main():
         record("INFO", "the second time", who)
     check("a command runs on the computer", who, f"{status} {answer[:80]} as {who}")
 
-    if os.environ.get("PROBE"):
-        (WORK / "probe").mkdir(exist_ok=True)
-        copy = WORK / "probe" / "agent.exe"
-        copy.write_bytes(agent.read_bytes())
-        subprocess.run([sys.executable, str(Path(__file__).with_name("mesh_probe.py")), str(copy), str(OUT / "probe.txt")], cwd=WORK / "probe", timeout=240)
-
     try:
         terminal = Relay(console, device, "terminal")
         terminal.start("1")
+        if not os.environ.get("MODULE"):
+            wait_for(lambda: terminal.ended, 20, 0.2)
+            check("without a module for terminals the core says so", "does not work on Windows" in terminal.text, terminal.text)
+            raise EOFError
         # The window's size right after the protocol, as the console sends it
         terminal.ws.send(json.dumps({"ctrlChannel": "102938", "type": "termsize", "cols": 101, "rows": 33}, separators=(",", ":")))
         prompt = wait_for(lambda: ">" in terminal.text or terminal.ended, 40, 0.2)
@@ -292,6 +299,8 @@ def main():
                                   capture_output=True, text=True).stdout.strip()
 
         check("leaving the terminal ends its process", wait_for(lambda: left() == "0", 20, 1), left())
+    except EOFError:
+        pass
     except Exception as e:
         check("the terminal opens and answers", False, repr(e))
 

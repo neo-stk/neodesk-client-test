@@ -31,7 +31,7 @@ on:
         description: "NeoDesk server release the apps join"
         default: v3.6.0
       jobs:
-        description: "Jobs to run: macos windows linux tests updater installer lock lock-mac portable-win pair; mesh: an unmodified MeshCentral agent on Windows with the server of console_server_ref; updater-release: updater, starting from the released old_desktop"
+        description: "Jobs to run: macos windows linux tests updater installer lock lock-mac portable-win pair; mesh: an unmodified MeshCentral agent on Windows with the server of console_server_ref (mesh mesh-terminal: with MeshCentral's module for terminals beside the server's core); updater-release: updater, starting from the released old_desktop"
         default: "macos windows linux tests"
       firewall_headless_run:
         description: "installer: Headless artifact run for the firewall cases. When set, exercise firewall rules for all three apps using the supplied installer builds."
@@ -1322,9 +1322,14 @@ jobs:
           SERVER: ${{ github.workspace }}\server\neodesk-server-windows-amd64.exe
           AGENT: ${{ github.workspace }}\agent.exe
           OUT: ${{ github.workspace }}\out
-          PROBE: ${{ contains(inputs.jobs, 'mesh-probe') && '1' || '' }}
           PYTHONUTF8: "1"
-        run: python .github/test/mesh_agent.py
+        run: |
+          if ('${{ contains(inputs.jobs, 'mesh-terminal') }}' -eq 'true') {
+            $env:CORE = "$PWD\neocore.js"; $env:MODULE = "$PWD\terminal.js"
+            curl.exe -sSfL --retry 3 -o neocore.js "https://raw.githubusercontent.com/neo-stk/neodesk/$(Get-Content server\commit.txt)/neodesk-server/meshcentral/assets/neocore.js"
+            curl.exe -sSfL --retry 3 -o terminal.js https://raw.githubusercontent.com/Ylianst/MeshAgent/legacy-1.2.6/modules/win-virtual-terminal.js
+          }
+          python .github/test/mesh_agent.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
