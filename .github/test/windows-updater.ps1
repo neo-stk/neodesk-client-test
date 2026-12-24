@@ -7,10 +7,13 @@
 # With Install updates automatically turned off it must leave the app alone.
 # Runs for the MSI and for the exe install, each with its two firewall rules
 # and installed with FIREWALLRULES=0: the update keeps two rules or none
-# (neodeskapp/neodesk#1173). The MSI without rules waits for a release that
-# knows the choice (after 1.6.1).
+# (neodeskapp/neodesk#1173). The MSI without rules needs a target that knows
+# the choice, so one after 1.6.1.
 # Env: NEW_DESKTOP (the dev build's MSI and exe), TARGET (the newest
 # release, which Beta takes), STABLE (the newest without a suffix), OUT.
+# With NEXT, the packages of a newer build run, that build is the newest
+# release instead: this machine stands in for GitHub (stand_in_desktop.py,
+# fake_github.py) and all four installs update to it on Beta.
 $ErrorActionPreference = 'Continue'
 New-Item -ItemType Directory -Force -Path $env:OUT | Out-Null
 $results = Join-Path $env:OUT 'results.txt'
@@ -42,6 +45,10 @@ function Check-Firewall($kind, $when) {
   $rules = @(Firewall-Rules)
   $wanted = if ($script:firewall) { 2 } else { 0 }
   Check "$kind exactly $wanted firewall rules for the installed program $when" { $rules.Count -eq $wanted } ($rules -join ', ')
+  if ($env:NEXT) {
+    $saved = (Get-ItemProperty 'HKLM:\SOFTWARE\NeoDesk\NeoDesk Desktop' -ErrorAction SilentlyContinue).FIREWALLRULES
+    Check "$kind the firewall choice is saved $when" { "$saved" -eq $(if ($script:firewall) { '1' } else { '0' }) } "'$saved'"
+  }
 }
 function Processes {
   Get-CimInstance Win32_Process -Filter "Name='neodesk.exe'" -ErrorAction SilentlyContinue |
@@ -107,11 +114,12 @@ function Updates-Off($kind) {
   Check "$kind automatic updates are off before the first check" { $now -eq 'N' } "$now"
 }
 # <x.y.z>-<suffix> as something -gt and -eq compare: a version with a suffix
-# is older than the plain one. A dev build sorts before every rc.
+# is older than the plain one. A dev build sorts before every rc, and by its
+# number among dev builds.
 function Version-Key($v) {
   $core, $pre = $v -split '-', 2
   $n = [version]$core
-  $rank = if (-not $pre) { 99999 } elseif ($pre -match '^rc\.(\d+)$') { 1 + [int]$Matches[1] } else { 0 }
+  $rank = if (-not $pre) { 99999 } elseif ($pre -match '^rc\.(\d+)$') { 50000 + [int]$Matches[1] } elseif ($pre -match '^dev\.(\d+)$') { [int]$Matches[1] } else { 0 }
   '{0:D5}.{1:D5}.{2:D5}.{3:D5}' -f $n.Major, $n.Minor, $n.Build, $rank
 }
 function Newer($a, $b) { $a -and (Version-Key $a) -gt (Version-Key $b) }
@@ -228,12 +236,45 @@ function Remove-App($kind) {
     Where-Object { $_.Name -like 'neodesk-*' -or $_.Name -like '.neodesk-*' } | Remove-Item -Force -ErrorAction SilentlyContinue
 }
 
+# This machine as GitHub, with the build in NEXT as its only release.
+$key = Join-Path $env:OUT 'stand-in.key'
+if ($env:NEXT) {
+  $root = Join-Path $env:RUNNER_TEMP 'stand-in-releases'
+  $fake = Join-Path $env:RUNNER_TEMP 'stand-in-github'
+  python -m pip install --quiet cryptography
+  $env:TARGET = python (Join-Path $PSScriptRoot 'stand_in_desktop.py') release $env:NEXT $root $key
+  if ($LASTEXITCODE -ne 0) { Record FAIL 'the next build becomes a release' "$($env:TARGET)"; exit 1 }
+  $env:STABLE = $env:TARGET
+  python (Join-Path $PSScriptRoot 'fake_github.py') make-cert $fake
+  certutil -addstore -f Root (Join-Path $fake 'ca.pem') | Out-Null
+  Add-Content -Path "$env:WINDIR\System32\drivers\etc\hosts" -Value "`n127.0.0.1 github.com api.github.com # neodesk-no-releases"
+  ipconfig /flushdns | Out-Null
+  $server = Start-Process python -ArgumentList "`"$(Join-Path $PSScriptRoot 'fake_github.py')`" serve `"$root`" `"$fake`" 443" -PassThru -WindowStyle Hidden
+  for ($i = 0; $i -lt 30 -and -not (Test-Path (Join-Path $fake 'ready')); $i++) { Start-Sleep 1 }
+  $tags = try { @(Invoke-RestMethod 'https://api.github.com/repos/neodeskapp/neodesk-client/releases').tag_name } catch { "$_" }
+  Check 'this machine stands in for GitHub with the next build as its release' { "$tags" -eq "desktop-v$($env:TARGET)" } "$tags"
+}
+# The installed app takes the stand-in's signature instead of the release key's.
+function Trust-StandIn($kind) {
+  Stop-Service $service -Force -ErrorAction SilentlyContinue
+  $out = ''
+  for ($i = 0; $i -lt 15; $i++) {
+    Get-Process neodesk -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep 1
+    $out = python (Join-Path $PSScriptRoot 'stand_in_desktop.py') trust (Join-Path $dir 'librustdesk.dll') $key 2>&1
+    if ($LASTEXITCODE -eq 0) { break }
+  }
+  Check "$kind the installed app trusts the stand-in's key" { $LASTEXITCODE -eq 0 } "$($out | Select-Object -Last 1)"
+  Start-Service $service
+  $null = Wait-Service-Runs
+}
+
 $installs = @(
   @{ Kind = 'msi:'; Channel = 'Stable'; Firewall = $true },
   @{ Kind = 'exe:'; Channel = 'Beta'; Firewall = $true },
   @{ Kind = 'exe without firewall rules:'; Channel = 'Beta'; Firewall = $false }
 )
-if (Newer $env:TARGET '1.6.1') {
+if ($env:NEXT -or (Newer $env:TARGET '1.6.1')) {
   $installs += @{ Kind = 'msi without firewall rules:'; Channel = 'Beta'; Firewall = $false }
 } else {
   Info 'msi without firewall rules' "skipped: the MSI of $($env:TARGET) adds its rules whatever the install chose"
@@ -254,9 +295,14 @@ foreach ($install in $installs | Where-Object { $_.Kind -like "$($env:KIND)*" })
     if (-not $p.WaitForExit(240000)) { Info "$($install.Kind) install still running" '' }
   }
   $null = Wait-Service-Runs
-  Run-Stages $install.Kind $install.Channel
+  if ($env:NEXT) { Trust-StandIn $install.Kind }
+  Run-Stages $install.Kind $(if ($env:NEXT) { 'Beta' } else { $install.Channel })
 }
 
+if ($env:NEXT) {
+  Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
+  Copy-Item (Join-Path $fake 'requests.log') (Join-Path $env:OUT 'stand-in-requests.log') -ErrorAction SilentlyContinue
+}
 Write-Host "== results"; Get-Content $results
 if (Select-String -Path $results -Pattern '^FAIL' -Quiet) { exit 1 }
 exit 0

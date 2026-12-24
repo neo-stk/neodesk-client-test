@@ -15,6 +15,9 @@ on:
       companion_run:
         description: "Run of the Companion release workflow in the source repository"
         required: true
+      desktop_run_next:
+        description: "updater, Windows: a run of the Desktop release workflow with a newer build than desktop_run, the update the app takes (empty: the newest published release)"
+        default: ""
       source_repo:
         description: "Repository of the runs and of the old releases"
         default: neo-stk/neodesk-client
@@ -599,6 +602,14 @@ jobs:
           print(max(vs, key=key), max((v for v in vs if "-" not in v), key=key))')
           printf 'TARGET=%s\nSTABLE=%s\n' "$target" "$stable" >> "$GITHUB_ENV"
           echo "Beta should reach $target, Stable $stable"
+      - name: Fetch the newer build to update to
+        if: runner.os == 'Windows' && env.SKIP != '1' && inputs.desktop_run_next != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh run download "${{ inputs.desktop_run_next }}" -R "$SRC" -p 'neodesk-desktop-*' -D next-desktop
+          find next-desktop -type f | sort
+          echo "NEXT=${{ github.workspace }}\\next-desktop" >> "$GITHUB_ENV"
       - name: Updater test (Windows)
         if: runner.os == 'Windows' && env.SKIP != '1'
         shell: pwsh
@@ -616,6 +627,10 @@ jobs:
         run: |
           export NEW_DMG="$(find "$PWD/new-desktop" -name '*.dmg' | head -n1)"
           bash .github/test/macos-updater.sh
+      - name: Put the hosts file back
+        if: always() && env.NEXT != ''
+        shell: bash
+        run: bash .github/test/published-releases.sh allow
       - uses: actions/upload-artifact@v4
         if: always()
         with:
