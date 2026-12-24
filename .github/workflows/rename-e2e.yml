@@ -679,9 +679,14 @@ jobs:
         with:
           go-version-file: server/neodesk-server/go.mod
           cache-dependency-path: server/neodesk-server/go.sum
-      # Only the ordinary session on a Mac opens the Viewer
+      # Only the audit part and the ordinary session on a Mac open the Viewer
+      # against this server
+      - uses: actions/setup-node@v4
+        if: (contains(inputs.console_matrix, 'mac-session') && contains(inputs.console_matrix, '"mode":"session"')) || contains(inputs.console_matrix, 'mac-audit')
+        with:
+          node-version: "22"
       - name: Build the web app
-        if: contains(inputs.console_matrix, 'mac-session') && contains(inputs.console_matrix, '"mode":"session"')
+        if: (contains(inputs.console_matrix, 'mac-session') && contains(inputs.console_matrix, '"mode":"session"')) || contains(inputs.console_matrix, 'mac-audit')
         working-directory: server/web-ui
         run: |
           set -euo pipefail
@@ -825,6 +830,24 @@ jobs:
           if [[ "${{ matrix.part }}" = mac-session || "${{ matrix.part }}" = *-sealing || "${{ matrix.part }}" = linux-login || "${{ matrix.part }}" = linux-session ]]; then
             exit 0  # The server and the Desktop of desktop_run will do
           fi
+          # Their Desktop comes in a step of its own
+          case "${{ matrix.part }}" in mac-audit|linux-desktop-audit) exit 0 ;; esac
+          if [[ "${{ matrix.part }}" == mac-root* || "${{ matrix.part }}" == mac-copy ]]; then
+            # The app of companion_run for this Mac, installed as root does:
+            # no release import, so a run of this one platform will do
+            arch=aarch64
+            if [ "$(uname -m)" = x86_64 ]; then arch=x86_64; fi
+            gh run download "${{ inputs.companion_run }}" -R "$SRC" -n "neodesk-unsigned-macos-$arch" -D run-companion-mac
+            if [ "${{ matrix.part }}" = mac-copy ]; then
+              gh run download "${{ inputs.desktop_run }}" -R "$SRC" -n "neodesk-unsigned-macos-$arch" -D run-higher
+              case "${{ matrix.mode }}" in
+                desktop*) gh release download desktop-v1.6.1 -R "$SRC" -D run-released -p "neodesk-1.6.1-macos-$arch.dmg" ;;
+                *) gh release download companion-v1.0.1 -R "$SRC" -D run-released -p "NeoDesk-Companion-1.0.1-macOS-$([ "$arch" = x86_64 ] && echo x64 || echo arm64).dmg" ;;
+              esac
+            fi
+            find run-companion-mac -type f
+            exit 0
+          fi
           if [ "${{ matrix.part }}" = win-rdp ]; then
             # The Companion's MSI of companion_run, installed with msiexec:
             # no release import, so a run whose other platforms failed will do
@@ -862,7 +885,7 @@ jobs:
           gh release download desktop-v1.6.0-rc.1 -R "$REL" -D "$root/desktop-v1.6.0-rc.1"             -p SHA256SUMS -p SHA256SUMS.sig -p "neodesk-*-windows-x86_64.exe" -p "neodesk-*-linux-x86_64.deb"
           find releases -type f | sort
       - name: The Desktop of desktop_run on macOS, for the links check
-        if: matrix.part == 'mac-links'
+        if: matrix.part == 'mac-links' || matrix.part == 'mac-audit'
         run: |
           set -euo pipefail
           arch=aarch64
@@ -882,7 +905,7 @@ jobs:
             ls kx-new | head -20; ls kx-old
           fi
       - name: The Desktop of desktop_run on Linux, in a signed-in session
-        if: matrix.part == 'linux-desktop' || matrix.part == 'linux-sealing' || matrix.part == 'linux-login' || matrix.part == 'linux-session'
+        if: matrix.part == 'linux-desktop' || matrix.part == 'linux-desktop-audit' || matrix.part == 'linux-sealing' || matrix.part == 'linux-login' || matrix.part == 'linux-session'
         run: |
           set -euo pipefail
           if [ "${{ startsWith(matrix.mode, 'old') }}" = true ]; then  # with the released version, to tell the app's fault from the test's
@@ -892,7 +915,7 @@ jobs:
           fi
           find run-desktop -type f
       - name: NeoDesk Headless of desktop_run, for the rules, Wazuh and response parts
-        if: (endsWith(matrix.part, '-rules') || endsWith(matrix.part, '-wazuh') || endsWith(matrix.part, '-response')) && matrix.part != 'win-desktop-wazuh'
+        if: (endsWith(matrix.part, '-rules') || endsWith(matrix.part, '-wazuh') || endsWith(matrix.part, '-response')) && matrix.part != 'win-desktop-wazuh' && !startsWith(matrix.part, 'mac-')
         shell: bash
         run: |
           set -euo pipefail
@@ -914,6 +937,21 @@ jobs:
         run: |
           set -euo pipefail
           python -m pip install --quiet cryptography playwright
+          if [ "${{ matrix.part }}" = mac-root-wazuh ]; then
+            # The release's archive: Homebrew builds Lima from source on an Intel Mac.
+            if [ "$(uname -m)" = x86_64 ]; then
+              arch=x86_64 sum=56a2c9f6a78267d333ebd48da3e254898dc5dce81eb16757e8908404de909baf
+            else
+              arch=arm64 sum=79d2b6c357cfd1c4a93ead440d7f545c5b5e159d1c2090c4a2b418cfa4198bc1
+            fi
+            curl -fsSL --retry 5 -o "$RUNNER_TEMP/lima.tar.gz" "https://github.com/lima-vm/lima/releases/download/v2.3.1/lima-2.3.1-Darwin-$arch.tar.gz"
+            echo "$sum  $RUNNER_TEMP/lima.tar.gz" | shasum -a 256 -c -
+            mkdir "$RUNNER_TEMP/lima" && tar -xzf "$RUNNER_TEMP/lima.tar.gz" -C "$RUNNER_TEMP/lima"
+            echo "$RUNNER_TEMP/lima/bin" >> "$GITHUB_PATH"
+          fi
+          if [ "${{ matrix.part }}" = mac-audit ]; then
+            python -m playwright install chromium >/dev/null
+          fi
           if [ "${{ matrix.part }}" = win-portable ]; then
             python -m pip install --quiet rapidocr-onnxruntime==1.4.4
           fi
@@ -985,6 +1023,10 @@ jobs:
             # The service first: it would put its rules back
             powershell -NoProfile -NonInteractive -Command '$ErrorActionPreference = "Stop"; if (Get-Service -Name "NeoDesk Headless" -ErrorAction SilentlyContinue) { Stop-Service -Name "NeoDesk Headless" -Force }; Get-NetFirewallRule | Where-Object { $_.DisplayName -like "NeoDesk-isolation-*" } | Remove-NetFirewallRule'
             left="$(powershell -NoProfile -NonInteractive -Command '$ErrorActionPreference = "Stop"; @(Get-NetFirewallRule | Where-Object { $_.DisplayName -like "NeoDesk-isolation-*" }).Count')"
+          elif [ "$RUNNER_OS" = macOS ]; then
+            sudo launchctl bootout system/sk.neode.neodesk-companion_service 2>/dev/null || true
+            sudo pfctl -a com.apple/000.neodesk.isolation -F rules 2>/dev/null || true
+            left="$(sudo pfctl -a com.apple/000.neodesk.isolation -s rules 2>/dev/null | grep -c . || true)"
           else
             sudo systemctl stop neodesk neodesk-isolation 2>/dev/null || true
             sudo ip netns pids ndiso 2>/dev/null | xargs -r sudo kill -9 || true

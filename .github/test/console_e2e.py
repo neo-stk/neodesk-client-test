@@ -118,6 +118,28 @@ main (test repo only). One part per job:
                    the checks from the switch on fail, as they must (about
                    33 minutes, the failing checks wait out their time)
 
+mac-audit, linux-desktop-audit
+                   the device audit file written by the root service for the
+                   sessions of the person's session host, with Desktop of
+                   desktop_run (audit_hosts.py, neo-stk/neodesk#925)
+mac-copy           the copy of the app the macOS background service runs
+                   from (mac_copy.py): install, dragged versions, a changed
+                   and an unsigned app, one with an older program in it, a
+                   version that doesn't come up, the uninstall. companion_run
+                   is a build of the generic Companion or of Desktop,
+                   desktop_run the same with a higher version. E2E_MODE is
+                   companion-1, companion-2, desktop-1 or desktop-2
+mac-root           the Companion on macOS, whose background service the
+                   server hands administrator tasks (neo-stk/neodesk#885):
+                   an install and a file as root, a script as the person;
+                   forged and replayed answers, a server of the person's
+                   own, a file and a program others can change are refused
+mac-root-wazuh     the Wazuh agent there (neo-stk/neodesk#949), with a
+                   manager in an Ubuntu VM: an Intel runner only
+mac-root-response  isolation, lock and message there (neo-stk/neodesk#977)
+                   (all three: mac_root.py; companion_run is any run that
+                   built the generic Companion for the runner's Mac)
+
 The pairing parts time the approval: from the console's Approve until the
 server takes the device's key (online, takes sessions) and until the app
 says it is approved.
@@ -4164,7 +4186,12 @@ def mac_daemon_state():
     _, out = run(["sudo", "launchctl", "print", mac_daemon_label()], 30)
     state = re.search(r"^\s*state = (\S+)", out, re.M)
     program = re.search(r"^\s*program = (.+)$", out, re.M)
-    return (state.group(1) if state else "", program.group(1).strip() if program else "")
+    program = program.group(1).strip() if program else ""
+    pid = re.search(r"^\s*pid = (\d+)", out, re.M)
+    if pid:
+        # launchd's program may be one that starts the service and becomes it
+        program = run(["ps", "-o", "args=", "-p", pid.group(1)], 30)[1].strip()
+    return (state.group(1) if state else "", program)
 
 
 def mac_processes():
@@ -5040,7 +5067,7 @@ def mac_move():
 # The installed Companion on macOS and Linux reads its rules only from an
 # HTTPS server: these parts give the server's API port a certificate from a
 # test CA the machine trusts (Linux and macOS system trust).
-TLS_PARTS = ("mac-rules-https", "linux-rules-https")
+TLS_PARTS = ("mac-rules-https", "linux-rules-https", "mac-root", "mac-root-wazuh", "mac-root-response")
 API_TLS_DIR = WORK / "api-tls"
 TLS_CONTEXT = None
 
@@ -5951,7 +5978,7 @@ def remember_device_key():
                     pass
         text = "\n".join(texts)
     else:
-        p = subprocess.run(["sudo", "sh", "-c", "cat /root/.config/*/*.toml"], capture_output=True, timeout=60)
+        p = subprocess.run(["sudo", "sh", "-c", "cat /root/.config/*/*.toml /var/root/Library/Preferences/*/*.toml 2>/dev/null"], capture_output=True, timeout=60)
         text = p.stdout.decode("utf-8", "replace")
     found = False
     for m in re.finditer(r"key_pair\s*=\s*\[\s*\[([0-9,\s]+)\]", text):
@@ -6052,6 +6079,9 @@ def publication_scan():
                     except OSError:
                         pass
         roots = []
+    elif MAC:
+        roots = ["/var/root/Library/Logs", str(Path.home() / "Library/Logs"), "/Library/Logs", "/private/var/log",
+                 "/Library/Application Support/NeoDesk Wazuh", "/Library/Ossec/logs", "/Library/Ossec/queue/diff"]
     else:
         roots = ["/root/.local/share", "/var/log", "/var/lib/neodesk-audit", "/var/lib/neodesk-wazuh", "/var/ossec/logs", "/var/ossec/queue/diff"]
     present = [r for r in roots if sh(f"sudo test -e '{r}'")[0] == 0]
@@ -6075,13 +6105,20 @@ def publication_scan():
         pass
     except (tarfile.TarError, OSError, subprocess.SubprocessError):
         problems += 1
-    for cmd in ([] if WINDOWS else [["sudo", "journalctl", "--no-pager", "-o", "cat"],
-                ["sh", "-c", "set -e; for c in $(docker ps -aq); do docker logs \"$c\" 2>&1; done"]]):
+    commands = [["sudo", "journalctl", "--no-pager", "-o", "cat"],
+                ["sh", "-c", "set -e; for c in $(docker ps -aq); do docker logs \"$c\" 2>&1; done"]]
+    if WINDOWS:
+        commands = []
+    elif MAC:
+        # The unified log of what the run started, and the manager's logs in its VM
+        import mac_root
+        commands = mac_root.log_commands(PART)
+    for cmd in commands:
         try:
             p = subprocess.run(cmd, capture_output=True, timeout=600)
             if p.returncode != 0:
                 problems += 1
-            scan(p.stdout, cmd[1] if cmd[0] == "sudo" else "docker logs")
+            scan(p.stdout, cmd[1] if cmd[0] == "sudo" else "the system's log" if MAC else "docker logs")
         except (OSError, subprocess.SubprocessError):
             problems += 1
     passed = problems == 0 and not KEYS_MISSED and bool(SECRETS)
@@ -8468,6 +8505,37 @@ def win_response(c, device_id):
         check(f"{prefix}: the session shows the lock screen (LogonUI runs)", bool(logon_ui.strip()), logon_ui)
 
 
+# Parts with one app and no release import: mac_root.py and audit_hosts.py
+HOST_PARTS = ("mac-copy", "mac-root", "mac-root-wazuh", "mac-root-response", "mac-audit", "linux-desktop-audit")
+
+
+def host_part(new_binary):
+    extra = {"KEYS_PATH": str(SRV)}
+    if PART in TLS_PARTS:
+        extra.update(api_tls())
+    if PART.endswith("-response"):
+        # An isolation needs the server's public address
+        extra["PANEL_PUBLIC_HOST"] = runner_address()
+    server = Server(new_binary, "new", extra)
+    server.start()
+    try:
+        c = sign_in("new")
+        if PART == "mac-copy":
+            import mac_copy
+            mac_copy.main_part(sys.modules[__name__], c)
+        elif PART.startswith("mac-root"):
+            import mac_root
+            mac_root.main_part(sys.modules[__name__], c, PART)
+        else:
+            import audit_hosts
+            with section("u: the device audit file from a session host (neo-stk/neodesk#925)"):
+                audit_hosts.audit(sys.modules[__name__], c)
+    finally:
+        keep_app_logs()
+        server.stop()
+        publication_scan()
+
+
 def main():
     new_binary, old_binary = os.environ["SERVER_NEW"], os.environ.get("SERVER_OLD", "")
     wants_import = PART in ("linux", "win-companion") or PAIRING
@@ -8552,6 +8620,10 @@ def main():
             keep_app_logs()
             info("processes at the end", processes())
             server.stop()
+        return summary()
+
+    if PART in HOST_PARTS:
+        host_part(new_binary)
         return summary()
 
     if MODE == "upgrade":
