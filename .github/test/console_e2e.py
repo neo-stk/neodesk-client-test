@@ -4146,7 +4146,9 @@ def mac_wait_id(seconds=120):
     return wait_for(lambda: re.fullmatch(r"\d{6,}", mac_app("--get-id")) and mac_app("--get-id"), seconds, 3) or ""
 
 
-MAC_FAILED_UPDATE = "/var/root/.rustdeskupdate_failed"
+# The note about a failed update: up to 1.0.1 one file for both apps, since
+# then one each, with the update's log
+MAC_FAILED_UPDATE = ("/var/root/.rustdeskupdate_failed", "/var/root/.sk.neode.neodesk-companion_service.update-failed")
 
 
 def mac_update_images():
@@ -4208,11 +4210,11 @@ def mac_update_faults(prefix, new_dmg, old_programs, device_id):
     holder = subprocess.Popen(["sudo", "bash", str(HERE / "macos-hold-back-update.sh"), str(MAC_APP), str(stop), str(seen)])
     try:
         mac_restart_daemon(prefix)
-        marker = lambda: run(["sudo", "test", "-e", MAC_FAILED_UPDATE], 30)[0] == 0  # noqa: E731
+        marker = lambda: any(run(["sudo", "test", "-e", f], 30)[0] == 0 for f in MAC_FAILED_UPDATE)  # noqa: E731
         failed = wait_for(marker, 420, 5)
         ended = seen.read_text().splitlines() if seen.exists() else []
         check(f"{prefix}: an app that doesn't come up after the swap makes the update fail", bool(failed) and bool(ended), f"marker {failed}, new agents ended {len(ended)}")
-        verdict = lambda: run(["sudo", "sh", "-c", "cat /tmp/.rustdeskupdate-root-*/rustdesk_root_update.log"], 30)[1]  # noqa: E731
+        verdict = lambda: run(["sudo", "sh", "-c", f"cat /tmp/.rustdeskupdate-root-*/rustdesk_root_update.log {MAC_FAILED_UPDATE[1]}"], 30)[1]  # noqa: E731
         healthy = wait_for(lambda: "Rollback daemon and agents verified healthy" in verdict(), 180, 5)
         check(f"{prefix}: the rollback found the old service and agent healthy", bool(healthy), verdict().splitlines()[-6:])
         mac_old_app_runs_on(prefix, "a rollback", old_programs, device_id)
@@ -4220,7 +4222,7 @@ def mac_update_faults(prefix, new_dmg, old_programs, device_id):
         stop.write_text("")
         holder.wait(30)
     # A failed update waits 30 minutes: as if they had passed
-    run(["sudo", "rm", "-f", MAC_FAILED_UPDATE], 30)
+    run(["sudo", "rm", "-f", *MAC_FAILED_UPDATE], 30)
 
 
 def mac_update_generic(c):
