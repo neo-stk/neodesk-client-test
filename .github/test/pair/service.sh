@@ -20,7 +20,7 @@ call(){ local pw=; [ -z "$3" ] || pw="--password $3"; lend; rm -f $T/proof.txt; 
  if [ $2 = in ]; then sees 'Users|signed in on the other' && rec "PASS $1: the files open" || rec "FAIL $1: no files"
  else sees 'the files here.{1,4}the server is not reached' && ! sees 'Users|signed in on the other' && rec "PASS $1: no files, and the caller reads why" || rec "FAIL $1: the files"; fi; lend; }
 w service-password $P >/dev/null; sleep 3; call "http without a password" refused; call "http with the password" in $P
-w service-api https://console.lab >/dev/null; sleep 12
+python3 $T/wl/api.py token > $T/token.txt; a=$(w service-rejoin 'C:\t\token.txt' $IP "$K" https://console.lab); rm -f $T/token.txt; echo "$a" >> $O/opts.txt; [[ $a == *"service api: https://console.lab"* ]] && rec "PASS joined again, the service uses the https address" || { rec "FAIL the service does not use the https address: $(echo "$a" | tail -1)"; return; }; sleep 8
 # The server vouches once it has a signed heartbeat of the service
 for _ in $(seq 12); do lend; bgl "neodesk --terminal $WID --relay"; sleep 11; x 'import -window root /tmp/s.png'; sees 'know this computer|Sign-in error' || break; lend; sleep 10; done
-call "https, signed in" in; call "https with the password" in $P; w service-log | tail -40 > $O/service-log.txt; cd /
+call "https, signed in" in; call "https with the password" in $P; w service-log | tail -40 > $O/service-log.txt; grep caller /tmp/front.log | sort | uniq -c > $O/answers.txt; cd /

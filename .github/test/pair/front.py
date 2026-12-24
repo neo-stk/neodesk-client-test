@@ -7,6 +7,7 @@ class H(http.server.BaseHTTPRequestHandler):
         h={k:v for k,v in self.headers.items() if k.lower() not in('connection','content-length')}; h['X-Forwarded-Proto']='https'; h['X-Forwarded-For']=self.client_address[0]
         try: c.request(self.command,self.path,b or None,h); r=c.getresponse(); d=r.read(); st=r.status; hs=[(k,v) for k,v in r.getheaders() if k.lower() not in('content-length','connection','transfer-encoding')]
         except Exception as e: d=str(e).encode(); st=502; hs=[]
+        if '/caller' in self.path: print(self.path.split('/')[-2:],st,'vouched' if b'"vouched":true' in d.replace(b' ',b'') else '',flush=True)
         self.send_response(st); [self.send_header(k,v) for k,v in hs]; self.send_header('Content-Length',str(len(d))); self.send_header('Connection','close'); self.end_headers()
         if self.command!='HEAD': self.wfile.write(d)
         self.close_connection=True

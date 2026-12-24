@@ -104,7 +104,8 @@ public static class NdTop {
   'service-id' { & $svc --get-id 2>$null | Select-Object -Last 1 }
   'service-version' { & $svc --version 2>$null | Select-Object -Last 1 }
   'service-password' { & $svc --password $p1 2>$null | Select-Object -Last 1 }
-  'service-api' { & $svc --option api-server $p1 2>$null | Out-Null; Restart-Service 'NeoDesk Headless'; & $svc --option api-server 2>$null | Select-Object -Last 1 }
+  # Joined again: the addresses it joined with are fixed, --option does not change them
+  'service-rejoin' { $t = [IO.File]::ReadAllText($p1).Trim(); (& $svc --enroll --server $p2 --key $p3 --token $t --api $p4 2>&1 | Select-Object -Last 1) -replace [regex]::Escape($t), '<token>'; Restart-Service 'NeoDesk Headless'; Start-Sleep 6; "service api: $(& $svc --option api-server 2>$null | Select-Object -Last 1)" }
   'service-log' { Get-ChildItem 'C:\ProgramData\NeoDesk Headless\log' -Recurse -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object { Get-Content $_.FullName -ErrorAction SilentlyContinue } | Where-Object { $_ -match 'ERROR|terminal as|file helper' } }
   'receiver-end' { Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -match 'w\.ps1"? receiver' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force } }
   'receiver' {
