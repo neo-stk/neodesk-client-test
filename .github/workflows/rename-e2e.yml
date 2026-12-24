@@ -28,7 +28,7 @@ on:
         description: "NeoDesk server release the apps join"
         default: v3.6.0
       jobs:
-        description: "Jobs to run: macos windows linux tests updater installer lock lock-mac portable-win"
+        description: "Jobs to run: macos windows linux tests updater installer lock lock-mac portable-win pair"
         default: "macos windows linux tests"
       firewall_headless_run:
         description: "installer: Headless artifact run for the firewall cases. When set, exercise firewall rules for all three apps using the supplied installer builds."
@@ -57,6 +57,12 @@ on:
       mac_notarised:
         description: "macOS: yes when the new builds must be Developer ID signed and notarised; auto checks the notarisation of the installed apps when the builds are signed"
         default: auto
+      pair_linux_run:
+        description: "pair: the Desktop release run with the Linux build, when desktop_run has only the Windows one"
+        default: ""
+      pair_parts:
+        description: "pair: what to check, of sessions, displays, files and signin"
+        default: "sessions displays files signin"
       kx_old_desktop:
         description: "console, win-desktop: a released Desktop (e.g. desktop-v1.6.0-rc.3) for sessions between it and desktop_run in both directions, with the key exchange version each ran (empty: skipped)"
         default: ""
@@ -672,7 +678,7 @@ jobs:
   # has no release yet, with the console's web app embedded as the
   # releases have it: the Viewer (/remote) is part of it.
   console-server-build:
-    if: contains(inputs.jobs, 'console') && (inputs.console_server_ref || (inputs.console_server == 'dev' && 'main' || '')) != ''
+    if: (contains(inputs.jobs, 'console') || contains(inputs.jobs, 'pair')) && (inputs.console_server_ref || (inputs.console_server == 'dev' && 'main' || '')) != ''
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -1146,6 +1152,100 @@ jobs:
   # The quick support window of a macOS build, as a screenshot: the app of
   # desktop_run started from its disk image with a support link no server
   # answers.
+  # A Windows and a Linux computer in sessions with each other, both ways:
+  # the runner itself and an Ubuntu beside it under WSL2 with a network of
+  # its own, which also runs the server (.github/test/pair). Each build
+  # with itself, then with old_desktop on one side; new is desktop_run's
+  # Windows build and pair_linux_run's Linux build.
+  pair:
+    needs: console-server-build
+    if: ${{ !cancelled() && contains(inputs.jobs, 'pair') && (needs.console-server-build.result == 'success' || needs.console-server-build.result == 'skipped') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { windows: new, linux: new }
+          - { windows: new, linux: old }
+          - { windows: old, linux: new }
+    name: pair Windows ${{ matrix.windows }}, Linux ${{ matrix.linux }}
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      SERVER_REF: ${{ (inputs.console_server_ref || (inputs.console_server == 'dev' && 'main' || '')) }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: .github/test
+      - name: Fetch the builds and the server
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /c/t/out win lin
+          cp -r .github/test/pair /c/t/wl
+          cp .github/test/ui.ps1 /c/t/
+          # The version each side has to run: a build's is in its package's name
+          built() { gh api "repos/$SRC/actions/runs/$1/artifacts?per_page=100" --jq '.artifacts[].name' | sed -nE 's/^neodesk-desktop-(.*)-[0-9a-f]{7,}$/\1/p' | head -1; }
+          if [ "${{ matrix.windows }}" = new ]; then
+            gh run download "${{ inputs.desktop_run }}" -R "$SRC" -n neodesk-windows-installers-x86_64 -D win
+            built "${{ inputs.desktop_run }}" > /c/t/want-windows
+          else
+            gh release download "${{ inputs.old_desktop }}" -R "$SRC" -D win -p "neodesk-*-windows-x86_64.exe"
+            echo "${{ inputs.old_desktop }}" | sed 's/^desktop-v//' > /c/t/want-windows
+          fi
+          if [ "${{ matrix.linux }}" = new ]; then
+            gh run download "${{ inputs.pair_linux_run || inputs.desktop_run }}" -R "$SRC" -p "neodesk-*-x86_64.deb" -D lin
+            built "${{ inputs.pair_linux_run || inputs.desktop_run }}" > /c/t/want-linux
+          else
+            gh release download "${{ inputs.old_desktop }}" -R "$SRC" -D lin -p "neodesk-*-linux-x86_64.deb"
+            echo "${{ inputs.old_desktop }}" | sed 's/^desktop-v//' > /c/t/want-linux
+          fi
+          if [ -n "$SERVER_REF" ]; then
+            gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n neodesk-console-server-built -D srv
+          else
+            gh release download "${{ inputs.console_server }}" -R neo-stk/neodesk -p neodesk-server-linux-amd64 -D srv
+          fi
+          cp srv/neodesk-server-linux-amd64 /c/t/server
+          find win lin -type f
+          cp "$(find win -name '*.exe' | grep -v portable | head -1)" /c/t/setup.exe
+          cp "$(find lin -type f -name '*.deb' | head -1)" /c/t/linux.deb
+          head /c/t/want-*
+      - name: Keep the published releases out of reach
+        shell: bash
+        run: bash .github/test/published-releases.sh block
+      - name: Install NeoDesk Desktop on Windows and set the Linux computer up
+        shell: pwsh
+        run: |
+          $p = Start-Process C:\t\setup.exe -ArgumentList '--silent-install' -PassThru
+          $p.WaitForExit(180000) | Out-Null; "setup exit $($p.ExitCode)"
+          New-NetFirewallRule -DisplayName pair -Direction Inbound -Action Allow | Out-Null
+          # Without WSL's own Linux windows, which would share the clipboard
+          Set-Content $env:USERPROFILE\.wslconfig "[wsl2]`nguiApplications=false`nmemory=6GB"
+          curl.exe -sSL --retry 3 -o u.wsl https://cloud-images.ubuntu.com/wsl/noble/current/ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz
+          wsl --import u C:\u u.wsl --version 2
+          wsl -d u -u root -- sh -c 'printf "[boot]\nsystemd=false\n" > /etc/wsl.conf'
+          wsl --terminate u
+          Get-ChildItem C:\t\wl\*.sh, C:\t\wl\loginctl | ForEach-Object { [IO.File]::WriteAllText($_.FullName, [IO.File]::ReadAllText($_.FullName).Replace("`r", '')) }
+      # In one call: WSL ends what it runs soon after the last one
+      - name: Sessions between the two
+        shell: pwsh
+        timeout-minutes: 45
+        run: |
+          wsl -d u -u root -- bash -c 'bash /mnt/c/t/wl/setup.sh; exec 2>/mnt/c/t/trace.txt; WINDOWS_IS=${{ matrix.windows }} LINUX_IS=${{ matrix.linux }} PARTS="${{ inputs.pair_parts }}" bash -x /mnt/c/t/wl/run.sh'
+          exit 0
+      - name: Results
+        if: always()
+        shell: bash
+        run: |
+          bash .github/test/published-releases.sh allow
+          if [ -s /c/t/pass ] && [ -s /c/t/trace.txt ]; then sed -e "s/$(tr -d '\r\n' < /c/t/pass)/***/g" -e "s/Nd-[A-Za-z0-9]*-a1!/***/g" /c/t/trace.txt > /c/t/out/trace.txt; fi
+          grep -E '^FAIL' /c/t/out/results.txt || true
+          grep -q '^PASS end:' /c/t/out/results.txt && ! grep -q '^FAIL' /c/t/out/results.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pair-windows-${{ matrix.windows }}-linux-${{ matrix.linux }}-results
+          path: C:\t\out
+
   mac-shot:
     if: contains(inputs.jobs, 'mac-shot')
     runs-on: macos-15

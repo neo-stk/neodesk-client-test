@@ -1,0 +1,28 @@
+# auto login and privacy mode on Windows (neodesk-client#386, #392)
+# saved <key = value lines>: what the caller keeps for the Windows computer
+saved(){ d=$(ls -d /home/lab/.config/*eo[dD]esk* | head -1); mkdir -p "$d/peers"; printf '%s\n' "$1" > "$d/peers/$WID.toml"; chown -R lab:lab "$d"; }
+locked(){ [ "$(w locked)" = yes ]; }
+if [ "$LINUX_IS" = new ] && [ "$WINDOWS_IS" = new ]; then
+ PW="Nd-$(head -c 9 /dev/urandom | base64 | tr -dc 'A-Za-z0-9')-a1!"; printf %s "$PW" > $T/pw.txt; w account-password 'C:\t\pw.txt'; rm -f $T/pw.txt
+ saved "[options]
+os-password = '$PW'
+auto-login = 'Y'"
+ w receiver-clear; before=$(cat $T/typed.txt 2>/dev/null)
+ bgl "neodesk --connect $WID --password $P"; sleep 15; win_in "auto login, open desktop"; sleep 6
+ eq "$(cat $T/typed.txt)" "$before" "auto login types nothing into an open desktop"; lend
+ w lock; for _ in $(seq 10); do locked && break; sleep 1; done
+ locked && rec "PASS Windows shows its lock screen" || rec "FAIL Windows doesn't lock"
+ bgl "neodesk --connect $WID --password $P"; for _ in $(seq 25); do sleep 2; locked || break; done; shot auto-login
+ locked && rec "FAIL auto login: Windows is still locked" || rec "PASS auto login unlocks Windows"; lend
+ if locked; then rec "INFO the rest needs an open desktop"; exit 1; fi
+ grep -rlF "$PW" /home/lab/.local/share/logs 2>/dev/null | grep -q . && rec "FAIL the caller's log holds the password" || rec "PASS the caller's log doesn't hold the password"
+ grep -rlF "$PW" "/mnt/c/ProgramData/NeoDesk Desktop" 2>/dev/null | grep -q . && rec "FAIL a log on Windows holds the password" || rec "PASS no log on Windows holds the password"
+ saved "privacy_mode = true"
+else saved "privacy_mode = true"; fi
+w opt enable-privacy-mode Y; rec "INFO privacy window before: $(w privacy)"
+bgl "neodesk --connect $WID --password $P"; sleep 18; win_in "privacy mode"; state=$(w privacy); shot privacy-on
+case "$state" in *shown*) rec "PASS privacy mode covers the Windows screen: $state";; *) rec "FAIL privacy mode doesn't cover the screen: $state";; esac
+n=$(x 'import -window root -crop 700x400+200+250 +repage txt:- 2>/dev/null | tail -n +2 | grep -oE "#[0-9A-F]{6}" | sort -u | wc -l'); [ "${n:-0}" -gt 20 ] && rec "PASS the caller still sees the desktop: $n colours" || rec "FAIL the caller sees no desktop: $n colours"
+lend; for _ in $(seq 10); do sleep 2; case "$(w privacy)" in *shown*) ;; *) break;; esac; done; state=$(w privacy)
+case "$state" in *shown*) rec "FAIL the privacy window stays after the session: $state";; *) rec "PASS the privacy window is gone after the session: $state";; esac
+w opt enable-privacy-mode ''; saved ""

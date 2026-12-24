@@ -1,0 +1,48 @@
+# The Windows side: w.ps1 <action> [arguments]. Texts go through files, UTF-8.
+param([string]$a, [string]$p1, [string]$p2, [string]$p3, [string]$p4, [string]$p5)
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+$app = "$env:ProgramFiles\NeoDesk Desktop\neodesk.exe"
+switch ($a) {
+  'clip-set' { [Windows.Forms.Clipboard]::SetText([IO.File]::ReadAllText($p1)) }
+  'clip-get' { [IO.File]::WriteAllText($p1, [Windows.Forms.Clipboard]::GetText()) }
+  'clip-setimg' { $i = [Drawing.Image]::FromFile($p1); [Windows.Forms.Clipboard]::SetImage($i); Start-Sleep 1 }
+  'clip-getimg' { $i = [Windows.Forms.Clipboard]::GetImage(); if ($i) { $i.Save($p1, [Drawing.Imaging.ImageFormat]::Png); "$($i.Width)x$($i.Height)" } else { 'none' } }
+  'clip-setfiles' { Set-Clipboard -LiteralPath (Get-ChildItem -LiteralPath $p1 -Force | ForEach-Object FullName) }
+  'clip-formats' { ([Windows.Forms.Clipboard]::GetDataObject()).GetFormats($false) -join ',' }
+  'paste' { # Ctrl+V in a window of the desktop's own Explorer
+    New-Item -ItemType Directory -Force $p1 | Out-Null; $name = Split-Path $p1 -Leaf
+    Add-Type -Namespace Nd -Name Win -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h); [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int n);'
+    explorer.exe $p1; Start-Sleep 5
+    $win = (New-Object -ComObject Shell.Application).Windows() | Where-Object { $_.LocationURL -like "*/$name" } | Select-Object -First 1
+    if (-not $win) { 'no Explorer window'; break }
+    [Nd.Win]::ShowWindow([IntPtr]$win.HWND, 3) | Out-Null; [Nd.Win]::SetForegroundWindow([IntPtr]$win.HWND) | Out-Null; Start-Sleep 1
+    [Windows.Forms.SendKeys]::SendWait('{F5}'); Start-Sleep 1; [Windows.Forms.SendKeys]::SendWait('^v')
+    $old = -1; for ($i = 0; $i -lt 40; $i++) { Start-Sleep 1; $m = Get-ChildItem $p1 -Recurse -Force -File | Measure-Object Length -Sum; if ($i -gt 6 -and $m.Count -gt 2 -and $m.Sum -eq $old) { break }; $old = $m.Sum }
+    "Explorer $((Get-Process explorer | Select-Object -First 1).Id): $($m.Count) files after $i s"
+    if ($p2) { powershell.exe -NoProfile -File $PSCommandPath shot $p2 }
+    $win.Quit() }
+  'shot' { $b = [Windows.Forms.SystemInformation]::VirtualScreen; $m = New-Object Drawing.Bitmap $b.Width, $b.Height; $g = [Drawing.Graphics]::FromImage($m); $g.CopyFromScreen($b.Left, $b.Top, 0, 0, $m.Size); $m.Save($p1, [Drawing.Imaging.ImageFormat]::Png) }
+  'start' { Start-Process -FilePath $app -ArgumentList "--$p1" }
+  'kill' { Get-CimInstance Win32_Process -Filter "Name='neodesk.exe'" | Where-Object { $_.CommandLine -match $p1 } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force } }
+  'opt' { & $app --option $p1 $p2 | Out-Null; "$p1=$(& $app --option $p1 | Select-Object -Last 1)" }
+  'nd' { $l = @("--$p1"); if ($p2) { $l += $p2 }; & $app $l 2>$null | Select-Object -Last 1 }
+  'screens' { ([Windows.Forms.Screen]::AllScreens | ForEach-Object { "$($_.Bounds.Width)x$($_.Bounds.Height)" }) -join ' ' }
+  'procs' { Get-CimInstance Win32_Process -Filter "Name='neodesk.exe'" | ForEach-Object { "$($_.SessionId) $($_.CommandLine)" } }
+  'tree' { Get-ChildItem -LiteralPath $p1 -Recurse -Force | ForEach-Object { $n = $_.FullName.Substring($p1.Length).Replace('\', '/'); if ($_.PSIsContainer) { "$n/" } else { "$n " + ([BitConverter]::ToString([Security.Cryptography.MD5]::Create().ComputeHash([IO.File]::ReadAllBytes($_.FullName))) -replace '-').ToLower() } } | Set-Content -Encoding utf8 $p2 }
+  'lock' { rundll32.exe user32.dll,LockWorkStation }
+  'locked' { $me = (Get-Process -Id $PID).SessionId; if (Get-Process LogonUI -ErrorAction SilentlyContinue | Where-Object SessionId -eq $me) { 'yes' } else { 'no' } }
+  'account-password' { Set-LocalUser -Name $env:USERNAME -Password (ConvertTo-SecureString ([IO.File]::ReadAllText($p1)) -AsPlainText -Force) }
+  'hold' { $f = [IO.File]::Open($p1, 'Open', 'ReadWrite', 'None'); Start-Sleep ([int]$p2); $f.Close() }
+  'receiver-clear' { [IO.File]::WriteAllText('C:\t\clear.txt', 'x'); Start-Sleep 1 }
+  'privacy' { # the program that covers the screen: its command line and whether its window shows
+    Add-Type -Namespace Nd -Name P -MemberDefinition '[DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string n); [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);'
+    $q = Get-CimInstance Win32_Process -Filter "Name='RuntimeBroker_neodesk.exe'" | ForEach-Object CommandLine
+    $h = [Nd.P]::FindWindow('RustDeskPrivacyWindowClass', $null); $v = $h -ne [IntPtr]::Zero -and [Nd.P]::IsWindowVisible($h)
+    "$(if ($v) { 'shown' } else { 'hidden' }), program: $(if ($q) { $q } else { 'none' })" }
+  'receiver' {
+    $f = New-Object Windows.Forms.Form; $f.Text = 'receiver'; $f.StartPosition = 'Manual'; $f.Left = 0; $f.Top = 330; $f.Width = 700; $f.Height = 380; $f.TopMost = $true
+    $t = New-Object Windows.Forms.TextBox; $t.Multiline = $true; $t.Dock = 'Fill'; $t.Text = ''; $f.Controls.Add($t); $script:up = 0; $script:down = 0
+    $t.Add_MouseWheel({ if ($_.Delta -gt 0) { $script:up += $_.Delta } else { $script:down -= $_.Delta } })
+    $k = New-Object Windows.Forms.Timer; $k.Interval = 300; $k.Add_Tick({ if (Test-Path 'C:\t\clear.txt') { Remove-Item 'C:\t\clear.txt'; $t.Text = '' }; [IO.File]::WriteAllText('C:\t\typed.txt', $t.Text); [IO.File]::WriteAllText('C:\t\wheel.txt', "$($script:down) $($script:up)") }); $k.Start()
+    [Windows.Forms.Application]::Run($f) }
+}
