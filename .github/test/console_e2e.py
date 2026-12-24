@@ -49,6 +49,9 @@ main (test repo only). One part per job:
     linux-pair     the Companion's Linux files put in place by hand, joined
                    without a token, approved from the console
     mac            quick support from the link's disk image
+    mac-session    Desktop on a Mac called from the same Mac with privacy
+                   mode and Lock after session end: the screen is locked
+                   when the session ends (mac_session.py)
     mac-pair       the Companion's app copied to /Applications, joined
                    without a token, approved from the console
     win-update     a generic Companion of COMPANION_TAG installed with its
@@ -5796,6 +5799,64 @@ def fleet_scripts(c, device_id):
           f"{run.get('status')} exit {run.get('exit_code')} {len(output)} bytes, ends {output[-20:]!r} after {after:.0f} s")
 
 
+def fleet_files(c, device_id):
+    """y: file tasks of a service with full rights. A file goes into folders
+    the task makes on the way and through an administrator's link. Through a
+    link in a folder other people write to it goes nowhere, and the task
+    says why."""
+    source = HERE / "ipc_probe.py"
+    url = f"https://raw.githubusercontent.com/{os.environ.get('GITHUB_REPOSITORY', 'neo-stk/neodesk-client-test')}/{os.environ.get('GITHUB_SHA', 'main')}/.github/test/{source.name}"
+    want = fetch(url)[2]
+    if not check("y: the file to copy can be had", bool(want), url):
+        return
+    if WINDOWS:
+        base = Path(r"C:\nd-e2e-files")
+        out = ps(f"New-Item -ItemType Directory -Force '{base}', '{base}\\real', '{base}\\secret', '{base}\\open' | Out-Null; "
+                 f"icacls '{base}' /inheritance:r /grant '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-545:(OI)(CI)RX' | Out-Null; "
+                 f"icacls '{base}\\open' /grant '*S-1-5-32-545:(OI)(CI)M' | Out-Null; "
+                 f"New-Item -ItemType Junction -Path '{base}\\link' -Target '{base}\\real' | Out-Null; New-Item -ItemType Junction -Path '{base}\\open\\drop' -Target '{base}\\secret' | Out-Null; "
+                 f"(Get-ChildItem '{base}' -Recurse).FullName", 60)
+    else:
+        base = Path("/opt/nd-e2e-files")
+        _, out = sh("sudo useradd -m -k /var/empty ndlinker 2>/dev/null; "
+                    f"sudo mkdir -p {base}/real {base}/secret {base}/open && sudo ln -sfn {base}/real {base}/link && sudo chown ndlinker {base}/open && "
+                    f"sudo -u ndlinker ln -sfn {base}/secret {base}/open/drop && sudo find {base} -ls")
+    info("y: the folders", out.strip()[-600:])
+
+    def deploy(name, target):
+        spec = {"url": url, "path": str(target), "sha256": hashlib.sha256(want).hexdigest()}
+        status, answer = c.json("POST", "/api/panel/fleet/tasks", {"name": f"E2E file {name}", "type": "file_deploy", "targets": device_id, "schedule_type": "immediate",
+                                                                   "schedule_value": "", "script": json.dumps(spec), "retries": 0, "timeout_seconds": 60})
+        task = answer.get("id")
+        if not check(f"y: the console takes the file task ({name})", status == 201 and bool(task), f"HTTP {status} {json.dumps(answer)[:200]}"):
+            return {}
+        def ended():
+            run_ = next(iter(c.json("GET", f"/api/panel/fleet/tasks/{task}/output")[1].get("runs") or []), {})
+            return run_ if run_.get("status") not in (None, "pending", "queued", "running", "sent") else None
+        return wait_for(ended, 180, 3) or {}
+
+    def content(path):
+        if WINDOWS:
+            return Path(path).read_bytes() if Path(path).exists() else None
+        code, data = run(["sudo", "base64", "-w0", str(path)], 30)
+        return base64.b64decode(data.strip()) if code == 0 else None
+
+    target = base / "made" / "on the way" / "file ü.txt"
+    ended = deploy("into new folders", target)
+    check("y: a file goes into folders the task makes", content(target) == want, short_run(ended))
+    ended = deploy("through an administrator's link", base / "link" / "file.txt")
+    check("y: an administrator's link is followed", content(base / "real" / "file.txt") == want, short_run(ended))
+    ended = deploy("through somebody's link", base / "open" / "drop" / "file.txt")
+    check("y: a link in a folder other people write to is not followed", content(base / "secret" / "file.txt") is None, short_run(ended))
+    check("y: that task fails and says why", ended.get("exit_code") != 0 and ended.get("status") not in ("success", "completed") and "link" in json.dumps(ended).lower(), short_run(ended))
+    left = ps(f"(Get-ChildItem '{base}' -Recurse -Force -Filter '.neodesk-*').FullName", 30) if WINDOWS else sh(f"sudo find {base} -name '.neodesk-*'")[1]
+    check("y: no half file is left over", not left.strip(), left.strip())
+
+
+def short_run(run_):
+    return json.dumps({k: run_.get(k) for k in ("status", "exit_code", "output", "error", "message", "code") if run_.get(k) not in (None, "")})[:400]
+
+
 def fleet_output(c, task_id):
     status, answer = c.json("GET", f"/api/panel/fleet/tasks/{task_id}/output")
     return json.dumps(answer)
@@ -8425,6 +8486,16 @@ def main():
             info("processes at the end", processes())
             server.stop()
         return summary()
+    if PART == "mac-session":
+        import mac_session
+        server = Server(new_binary, "new")
+        server.start()
+        try:
+            mac_session.main(sys.modules[__name__], sign_in("new"))
+        finally:
+            keep_app_logs()
+            server.stop()
+        return summary()
     if PART in ("linux-sealing", "linux-login", "win-sealing"):
         server = Server(new_binary, "new")
         server.start()
@@ -8573,6 +8644,8 @@ def main():
             if device_id:
                 with section("y: scripts and their results (neodeskapp/neodesk#731)"):
                     fleet_scripts(c, device_id)
+                with section("y: a file goes only where an administrator's path leads (neodesk-client#406)"):
+                    fleet_files(c, device_id)
                 win_disk_and_usage_rules(c, device_id, "NeoDesk Headless")
         elif PART == "linux-rules":
             device_id = None
@@ -8581,6 +8654,8 @@ def main():
             if device_id:
                 with section("y: scripts and their results (neodeskapp/neodesk#731)"):
                     fleet_scripts(c, device_id)
+                with section("y: a file goes only where an administrator's path leads (neodesk-client#406)"):
+                    fleet_files(c, device_id)
                 linux_disk_and_usage_rules(c, device_id)
         elif PART == "linux-wazuh":
             device_id = None

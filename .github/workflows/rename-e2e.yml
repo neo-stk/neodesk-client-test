@@ -787,7 +787,12 @@ jobs:
             find portable-* -type f
             exit 0
           fi
-          if [[ "${{ matrix.part }}" = *-sealing || "${{ matrix.part }}" = linux-login ]]; then
+          if [ "${{ matrix.part }}" = mac-session ]; then
+            arch=aarch64
+            if [ "$(uname -m)" = x86_64 ]; then arch=x86_64; fi
+            gh run download "${{ inputs.desktop_run }}" -R "$SRC" -n "neodesk-unsigned-macos-$arch" -D run-desktop
+          fi
+          if [[ "${{ matrix.part }}" = mac-session || "${{ matrix.part }}" = *-sealing || "${{ matrix.part }}" = linux-login ]]; then
             exit 0  # The server and the Desktop of desktop_run will do
           fi
           if [ "${{ matrix.part }}" = win-rdp ]; then
@@ -888,7 +893,7 @@ jobs:
       # Their server has no stand-in for GitHub that would hold the apps'
       # published releases back
       - name: Keep the published releases out of reach
-        if: endsWith(matrix.part, '-sealing') || matrix.part == 'linux-login'
+        if: endsWith(matrix.part, '-sealing') || matrix.part == 'linux-login' || matrix.part == 'mac-session'
         shell: bash
         run: bash .github/test/published-releases.sh block
       - name: Console test
