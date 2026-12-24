@@ -59,8 +59,8 @@ function Msi($what, $file, $log, [string[]]$props = @()) {
   Info "$what msiexec exit" $p.ExitCode
   return $p.ExitCode
 }
-# The remote printer, which the apps left out after 1.6.1 (neodesk#1272): the
-# printers, drivers and ports an older version set up
+# The remote printer (neodesk#1272). Up to 1.6.1 it had a driver, a port and
+# files of its own, 1.7.0 has none, and since 1.7.1 it uses a driver of Windows
 function Printer-Parts {
   $all = @(Get-Printer -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'NeoDesk*Printer' } | ForEach-Object { "printer $($_.Name)" })
   $all += @(Get-PrinterDriver -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'RustDesk v4 Printer Driver' } | ForEach-Object { "driver $($_.Name)" })
@@ -71,10 +71,13 @@ function Old-Printer($what) { # set up by hand where the install didn't
   if (-not (Printer-Parts)) { Start-Process (App $oldDir) -ArgumentList '--install-remote-printer' -Wait; Start-Sleep 5 }
   $script:printer = @(Printer-Parts); Info "$what the old version's printer" ($script:printer -join ', ')
 }
-function No-Printer($what, $dir) {
-  $left = @(Printer-Parts)
-  if ($script:printer.Count) { Check "$what the printer of the old version is gone, with its driver and port" { $left.Count -eq 0 } ($left -join ', ') }
-  else { Info "$what no printer to remove, the old version set none up" ($left -join ', ') }
+function New-Printer($what, $dir) {
+  $left = @(Printer-Parts | Where-Object { $_ -notlike 'printer *' })
+  Check "$what the old printer's driver and port are gone" { $left.Count -eq 0 } ($left -join ', ')
+  $now = @(Get-Printer -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'NeoDesk*Printer' })
+  $detail = ($now | ForEach-Object { "$($_.Name), $($_.DriverName), $($_.PortName)" }) -join '; '
+  if ($script:printer.Count) { Check "$what one printer took the old one's place, with a driver of Windows" { $now.Count -eq 1 -and $now[0].DriverName -like 'Microsoft*' } $detail }
+  else { Check "$what no printer is set up, the old version had none" { $now.Count -eq 0 } $detail }
   $files = @(Get-ChildItem $dir -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.Name -like '*printer*' } | ForEach-Object { $_.FullName.Substring($dir.Length) })
   Check "$what no printer files are left in the app's folder" { $files.Count -eq 0 } ($files -join ', ')
 }
@@ -170,7 +173,7 @@ Msi 'new Desktop' $newMsi.FullName 'new-desktop.log' | Out-Null
 Start-Sleep 10
 $newDir = Join-Path $pf 'NeoDesk Desktop'
 Check 'NeoDesk Desktop installed in Program Files\NeoDesk Desktop' { Test-Path (App $newDir) }
-No-Printer 'MSI update:' $newDir
+New-Printer 'MSI update:' $newDir
 $vi = (Get-Item (App $newDir) -ErrorAction SilentlyContinue).VersionInfo
 Info 'Desktop neodesk.exe file properties' "$($vi.ProductName) / $($vi.FileDescription) / $($vi.ProductVersion)"
 Check 'the Desktop exe says NeoDesk Desktop in its properties' { $vi.ProductName -eq 'NeoDesk Desktop' }
@@ -478,7 +481,7 @@ Old-Printer 'exe:'
 Info 'exe install: uninstall entries before' ((Uninstall-Entries) -join '; ')
 Run-Exe $newExe.FullName '--silent-install'; Start-Sleep 25
 Check 'exe update: service NeoDesk Desktop runs' { (Get-Service 'NeoDesk Desktop' -ErrorAction Stop).Status -eq 'Running' }
-No-Printer 'exe update:' $newDir
+New-Printer 'exe update:' $newDir
 if ($renamed) {
   Check "exe update: the old service $oldName is gone" { -not (Get-CimInstance Win32_Service -Filter "Name='$oldName'" -ErrorAction SilentlyContinue) }
   Check 'exe update: the old folder is gone' { -not (Test-Path (App $oldDir)) }
