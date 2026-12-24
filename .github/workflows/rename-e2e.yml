@@ -31,7 +31,7 @@ on:
         description: "NeoDesk server release the apps join"
         default: v3.6.0
       jobs:
-        description: "Jobs to run: macos windows linux tests updater installer lock lock-mac portable-win pair; updater-release: updater, starting from the released old_desktop"
+        description: "Jobs to run: macos windows linux tests updater installer lock lock-mac portable-win pair; mesh: an unmodified MeshCentral agent on Windows with the server of console_server_ref; updater-release: updater, starting from the released old_desktop"
         default: "macos windows linux tests"
       firewall_headless_run:
         description: "installer: Headless artifact run for the firewall cases. When set, exercise firewall rules for all three apps using the supplied installer builds."
@@ -708,7 +708,7 @@ jobs:
   # has no release yet, with the console's web app embedded as the
   # releases have it: the Viewer (/remote) is part of it.
   console-server-build:
-    if: (contains(inputs.jobs, 'console') || contains(inputs.jobs, 'pair')) && (inputs.console_server_ref || (inputs.console_server == 'dev' && 'main' || '')) != ''
+    if: (contains(inputs.jobs, 'console') || contains(inputs.jobs, 'pair') || contains(inputs.jobs, 'mesh')) && (inputs.console_server_ref || (inputs.console_server == 'dev' && 'main' || '')) != ''
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -1291,6 +1291,44 @@ jobs:
         with:
           name: pair-windows-${{ matrix.windows }}-linux-${{ matrix.linux }}-results
           path: C:\t\out
+
+  # The MeshCentral agent as its makers ship it, installed on the runner, with
+  # the server beside it: command, terminal, files and desktop (mesh_agent.py).
+  mesh:
+    needs: console-server-build
+    if: contains(inputs.jobs, 'mesh')
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: .github/test
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Fetch the server and the agent
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n neodesk-console-server-built -D server
+          echo "server under test: $(cat server/commit.txt)"
+          curl -sSfL --retry 3 -o agent.exe https://github.com/Ylianst/MeshAgent/releases/download/legacy-1.2.6/MeshService64.exe
+          echo "cbf10a37fc01f74f2473aeca0a4b391dca6f9d0a8d0300aa7181dbce7bacc51e  agent.exe" | sha256sum -c
+          python -m pip install --quiet cryptography playwright websocket-client
+          python -m playwright install chromium >/dev/null
+      - name: The agent with the server
+        shell: pwsh
+        env:
+          SERVER: ${{ github.workspace }}\server\neodesk-server-windows-amd64.exe
+          AGENT: ${{ github.workspace }}\agent.exe
+          OUT: ${{ github.workspace }}\out
+          PYTHONUTF8: "1"
+        run: python .github/test/mesh_agent.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mesh-windows-results
+          path: out
 
   mac-shot:
     if: contains(inputs.jobs, 'mac-shot')
