@@ -1322,6 +1322,7 @@ jobs:
           SERVER: ${{ github.workspace }}\server\neodesk-server-windows-amd64.exe
           AGENT: ${{ github.workspace }}\agent.exe
           OUT: ${{ github.workspace }}\out
+          PROBE: ${{ contains(inputs.jobs, 'mesh-probe') && '1' || '' }}
           PYTHONUTF8: "1"
         run: python .github/test/mesh_agent.py
       - uses: actions/upload-artifact@v4

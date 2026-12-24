@@ -258,15 +258,27 @@ def main():
     # Listed as online a moment before it takes orders
     status, answer = wait_for(lambda: (lambda got: got if got[0] == 200 else None)(
         console.call("POST", f"/api/mesh/devices/{device}/exec", {"command": f"whoami > {ran}", "shell": True})), 20) or (0, b"never taken")
-    who = wait_for(lambda: ran.exists() and ran.read_text().strip(), 30)
+    who = wait_for(lambda: ran.exists() and ran.read_text().strip(), 15)
+    if not who:  # sent before the core ran, or never carried out?
+        record("INFO", "the command again", console.call("POST", f"/api/mesh/devices/{device}/exec", {"command": f"whoami > {ran}", "shell": True})[0])
+        who = wait_for(lambda: ran.exists() and ran.read_text().strip(), 15)
+        record("INFO", "the second time", who)
     check("a command runs on the computer", who, f"{status} {answer[:80]} as {who}")
+
+    if os.environ.get("PROBE"):
+        (WORK / "probe").mkdir(exist_ok=True)
+        copy = WORK / "probe" / "agent.exe"
+        copy.write_bytes(agent.read_bytes())
+        subprocess.run([sys.executable, str(Path(__file__).with_name("mesh_probe.py")), str(copy), str(OUT / "probe.txt")], cwd=WORK / "probe", timeout=240)
 
     try:
         terminal = Relay(console, device, "terminal")
         terminal.start("1")
         # The window's size right after the protocol, as the console sends it
         terminal.ws.send(json.dumps({"ctrlChannel": "102938", "type": "termsize", "cols": 101, "rows": 33}, separators=(",", ":")))
-        prompt = wait_for(lambda: ">" in terminal.text, 40, 0.2)
+        prompt = wait_for(lambda: ">" in terminal.text or terminal.ended, 40, 0.2)
+        ps = "Get-CimInstance Win32_Process | Where-Object { $_.Name -in 'MeshAgent.exe','cmd.exe','conhost.exe' } | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId) s$($_.SessionId) $($_.CommandLine)\" }"
+        record("INFO", "processes", subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True).stdout.replace("\n", " | "))
         time.sleep(3)
         terminal.ws.send_binary(b"mode con\r")
         got = wait_for(lambda: "101" in terminal.text, 20, 0.2)
