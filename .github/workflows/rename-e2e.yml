@@ -61,7 +61,7 @@ on:
         description: "pair: the Desktop release run with the Linux build, when desktop_run has only the Windows one"
         default: ""
       pair_parts:
-        description: "pair: what to check, of sessions, displays, files, signin and tunnels (password: of them only the changed password); autologin-old: auto login with old_desktop on both sides"
+        description: "pair: what to check, of sessions, displays, files, signin and tunnels (password: of them only the changed password); service: NeoDesk Headless on Windows, alone; autologin-old: auto login with old_desktop on both sides"
         default: "sessions displays files signin"
       kx_old_desktop:
         description: "console, win-desktop: a released Desktop (e.g. desktop-v1.6.0-rc.3) for sessions between it and desktop_run in both directions, with the key exchange version each ran (empty: skipped)"
@@ -1184,7 +1184,7 @@ jobs:
       matrix:
         # With the part autologin-old the released version on both sides, to
         # tell the app's fault from the test's
-        include: ${{ fromJSON(contains(inputs.pair_parts, 'autologin-old') && '[{"windows":"old","linux":"old"}]' || '[{"windows":"new","linux":"new"},{"windows":"new","linux":"old"},{"windows":"old","linux":"new"}]') }}
+        include: ${{ fromJSON(contains(inputs.pair_parts, 'autologin-old') && '[{"windows":"old","linux":"old"}]' || inputs.pair_parts == 'service' && '[{"windows":"new","linux":"new"}]' || '[{"windows":"new","linux":"new"},{"windows":"new","linux":"old"},{"windows":"old","linux":"new"}]') }}
     name: pair Windows ${{ matrix.windows }}, Linux ${{ matrix.linux }}
     runs-on: windows-2025
     timeout-minutes: 60
@@ -1222,6 +1222,10 @@ jobs:
           else
             gh release download "${{ inputs.console_server }}" -R neo-stk/neodesk -p neodesk-server-linux-amd64 -D srv
           fi
+          if [ "${{ inputs.pair_parts }}" = service ]; then
+            gh run download "${{ inputs.desktop_run }}" -R "$SRC" -n neodesk-headless-windows-x86_64 -D svc
+            cp "$(find svc -name '*.zip' | head -1)" /c/t/svc.zip
+          fi
           cp srv/neodesk-server-linux-amd64 /c/t/server
           find win lin -type f
           cp "$(find win -name '*.exe' | grep -v portable | head -1)" /c/t/setup.exe
@@ -1233,8 +1237,10 @@ jobs:
       - name: Install NeoDesk Desktop on Windows and set the Linux computer up
         shell: pwsh
         run: |
-          $p = Start-Process C:\t\setup.exe -ArgumentList '--silent-install' -PassThru
-          $p.WaitForExit(180000) | Out-Null; "setup exit $($p.ExitCode)"
+          if ('${{ inputs.pair_parts }}' -ne 'service') {
+            $p = Start-Process C:\t\setup.exe -ArgumentList '--silent-install' -PassThru
+            $p.WaitForExit(180000) | Out-Null; "setup exit $($p.ExitCode)"
+          }
           New-NetFirewallRule -DisplayName pair -Direction Inbound -Action Allow | Out-Null
           # Without WSL's own Linux windows, which would share the clipboard
           Set-Content $env:USERPROFILE\.wslconfig "[wsl2]`nguiApplications=false`nmemory=6GB"

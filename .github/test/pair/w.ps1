@@ -1,7 +1,7 @@
 # The Windows side: w.ps1 <action> [arguments]. Texts go through files, UTF-8.
 param([string]$a, [string]$p1, [string]$p2, [string]$p3, [string]$p4, [string]$p5)
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-$app = "$env:ProgramFiles\NeoDesk Desktop\neodesk.exe"
+$app = "$env:ProgramFiles\NeoDesk Desktop\neodesk.exe"; $svc = "$env:ProgramFiles\NeoDesk Headless\neodesk.exe"
 function Use-Kb {
     Add-Type -TypeDefinition @'
 using System; using System.Text; using System.Threading; using System.Runtime.InteropServices;
@@ -96,6 +96,14 @@ public static class NdTop {
     "at first: $([NdKb]::Focus())"; Click-At 512 371; "after a click into the field: $([NdKb]::Focus())"
     Click-At 90 745; "after a click on the taskbar: $([NdKb]::Focus())"; Click-At 512 371; "back in the field: $([NdKb]::Focus())"
     [NdKb]::Keys($p2); Start-Sleep 1; & $PSCommandPath shot 'C:\t\out\tunnels-typed-windows.png'; [Windows.Forms.SendKeys]::SendWait('{ENTER}') }
+  'trust-front' { Import-Certificate -FilePath C:\t\ca.crt -CertStoreLocation Cert:\LocalMachine\Root | Out-Null; Add-Content C:\Windows\System32\drivers\etc\hosts "`n$p1 console.lab"; "front: $((curl.exe -s -o NUL -w '%{http_code}' https://console.lab/api/health) )" }
+  'service-join' { Expand-Archive C:\t\svc.zip C:\t\svc -Force; $i = Get-ChildItem C:\t\svc -Recurse -Filter install.ps1 | Select-Object -First 1; & $i.FullName 2>&1 | Select-Object -Last 2
+    $t = [IO.File]::ReadAllText($p1).Trim(); (& $svc --enroll --server $p2 --key $p3 --token $t --api $p4 2>&1 | Select-Object -Last 1) -replace [regex]::Escape($t), '<token>'; Restart-Service 'NeoDesk Headless'; "service: $((Get-Service 'NeoDesk Headless').Status)" }
+  'service-id' { & $svc --get-id 2>$null | Select-Object -Last 1 }
+  'service-version' { & $svc --version 2>$null | Select-Object -Last 1 }
+  'service-password' { & $svc --password $p1 2>$null | Select-Object -Last 1 }
+  'service-api' { & $svc --option api-server $p1 2>$null | Out-Null; Restart-Service 'NeoDesk Headless'; & $svc --option api-server 2>$null | Select-Object -Last 1 }
+  'service-log' { Get-ChildItem 'C:\ProgramData\NeoDesk Headless\log' -Recurse -Filter *.log -ErrorAction SilentlyContinue | ForEach-Object { Get-Content $_.FullName -ErrorAction SilentlyContinue } | Where-Object { $_ -match 'ERROR|terminal as|file helper' } }
   'receiver-end' { Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -match 'w\.ps1"? receiver' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force } }
   'receiver' {
     $f = New-Object Windows.Forms.Form; $f.Text = 'receiver'; $f.StartPosition = 'Manual'; $f.Left = 0; $f.Top = 330; $f.Width = 700; $f.Height = 380; $f.TopMost = $true
