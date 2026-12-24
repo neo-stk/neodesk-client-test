@@ -659,11 +659,20 @@ jobs:
         with:
           go-version-file: server/neodesk-server/go.mod
           cache-dependency-path: server/neodesk-server/go.sum
+      # Only the ordinary session on a Mac opens the Viewer
+      - name: Build the web app
+        if: contains(inputs.console_matrix, 'mac-session') && contains(inputs.console_matrix, '"mode":"session"')
+        working-directory: server/web-ui
+        run: |
+          set -euo pipefail
+          npx -y npm@11.6.2 ci --no-audit --no-fund
+          npm run build
+          cd ../neodesk-server && go run ./cmd/embed-webui
       - name: Build the server for macOS
         working-directory: server/neodesk-server
         run: |
           set -euo pipefail
-          # Quick support needs the console's API, not its pages: the binary embeds an empty web app.
+          # The other parts need the console's API, not its pages: the binary embeds an empty web app.
           mkdir -p console/webui/dist
           [ -n "$(ls -A console/webui/dist)" ] || echo '<!doctype html><title>NeoDesk</title>' > console/webui/dist/index.html
           # Apple silicon and Intel runners
