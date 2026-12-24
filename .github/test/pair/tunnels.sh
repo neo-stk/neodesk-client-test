@@ -20,10 +20,8 @@ changed(){ (rm -f /tmp/first; $2 18080 >/tmp/first 2>/dev/null) & sleep 7; $3 $P
  $5 $P2; eq "$($2 18080 30)" PAGE "$1: a new window with the new password opens the tunnel"; $4 $P >/dev/null; sleep 3; }
 lfresh(){ lend; bgl "neodesk --port-forward $WID --password $1"; sleep 10; }; wfresh(){ wend; wbg start2 port-forward $LID $1; sleep 12; }
 lget_(){ curl -s -m ${2:-60} http://127.0.0.1:$1/m.txt; }; lanswer(){ x "w=\$(xdotool search --onlyvisible --name $WID | tail -1); xdotool windowactivate \$w; sleep .5; xdotool type --delay 120 $1; sleep .5; xdotool key Return"; }; lset(){ nd --password $1; }
-wget2(){ (cd $T; timeout 70 curl.exe -s -m ${2:-60} http://127.0.0.1:$1/m.txt </dev/null | tr -d '\r'); }; wanswer(){ local t o; t=$(w field $LID | tail -1); ui -Action dump -Title "$t" > $O/dump-password.txt
- # The field by its role (42: text) and name, else whatever is called so; click and typing in one go
- o=$(ui -Action type -Title "$t" -Name '*assword*' -Role 42 -Text "$1"); case "$o" in *TYPED*) ;; *) o="$o, then $(ui -Action type -Title "$t" -Name 'Enter your password*' -Text "$1")";; esac
- rec "INFO $(echo "$o" | tr '\t\n' '  ' | cut -c1-200)"; sleep 1; w shot 'C:\t\out\tunnels-typed-windows.png'; rec "INFO $(ui -Action click -Title "$t" -Name OK | tr '\t\n' '  ' | cut -c1-120)"; }; wset(){ w nd password $1; }
+wget2(){ (cd $T; timeout 70 curl.exe -s -m ${2:-60} http://127.0.0.1:$1/m.txt </dev/null | tr -d '\r'); }; wanswer(){ local o; o=$(w person $LID $1); echo "$o" >> $O/keyboard.txt
+ case "$(echo "$o" | grep '^back in the field')" in *"keyboard "*FLUTTERVIEW*) rec "PASS Windows: a click brings the keyboard back to the prompt";; *) rec "FAIL Windows: after a click the prompt has no keyboard: $(echo "$o" | tail -1 | cut -c1-250)";; esac; }; wset(){ w nd password $1; }
 w receiver-end
 # Linux calls, Windows is the computer
 ltun(){ lend; d=$(ls -d /home/lab/.config/*eo[dD]esk* | head -1); mkdir -p "$d/peers"; printf "port_forwards = [$1]\n[info]\nplatform = 'Windows'\n" > "$d/peers/$WID.toml"; chown -R lab:lab "$d"

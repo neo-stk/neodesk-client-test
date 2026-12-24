@@ -2,6 +2,28 @@
 param([string]$a, [string]$p1, [string]$p2, [string]$p3, [string]$p4, [string]$p5)
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 $app = "$env:ProgramFiles\NeoDesk Desktop\neodesk.exe"
+function Use-Kb {
+    Add-Type -TypeDefinition @'
+using System; using System.Text; using System.Threading; using System.Runtime.InteropServices;
+public static class NdKb {
+  [StructLayout(LayoutKind.Sequential)] public struct G { public int cb, flags; public IntPtr active, focus, capture, menu, move, caret; public int l, t, r, b; }
+  [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint t, ref G g); [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p); [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n); [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string n);
+  [DllImport("user32.dll")] static extern bool AttachThreadInput(uint a, uint b, bool on); [DllImport("user32.dll")] static extern IntPtr SetFocus(IntPtr h);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, IntPtr l); [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte sc, uint f, UIntPtr e);
+  [DllImport("user32.dll")] static extern short VkKeyScan(char c); [DllImport("user32.dll")] static extern uint MapVirtualKey(uint c, uint t);
+  static string N(IntPtr h) { var c = new StringBuilder(200); var t = new StringBuilder(200); GetClassName(h, c, 200); GetWindowText(h, t, 200); return h + " " + c + " '" + t + "'"; }
+  public static string Focus() { var f = GetForegroundWindow(); uint p; var g = new G(); g.cb = Marshal.SizeOf(typeof(G)); GetGUIThreadInfo(GetWindowThreadProcessId(f, out p), ref g); return "foreground " + N(f) + " of " + p + ", keyboard " + N(g.focus); }
+  static IntPtr View(IntPtr top) { var v = FindWindowEx(top, IntPtr.Zero, "FLUTTERVIEW", null); if (v != IntPtr.Zero) return v; for (var c = FindWindowEx(top, IntPtr.Zero, null, null); c != IntPtr.Zero; c = FindWindowEx(top, c, null, null)) { v = View(c); if (v != IntPtr.Zero) return v; } return IntPtr.Zero; }
+  public static string ToView(IntPtr top) { uint p; var v = View(top); var me = GetCurrentThreadId(); var it = GetWindowThreadProcessId(top, out p); AttachThreadInput(me, it, true); SetFocus(v); AttachThreadInput(me, it, false); return "view " + N(v); }
+  public static void Keys(string s) { foreach (var c in s) { var k = VkKeyScan(c); bool sh = (k & 0x100) != 0; byte vk = (byte)k; if (sh) keybd_event(16, 42, 0, UIntPtr.Zero); keybd_event(vk, (byte)MapVirtualKey(vk, 0), 0, UIntPtr.Zero); keybd_event(vk, (byte)MapVirtualKey(vk, 0), 2, UIntPtr.Zero); if (sh) keybd_event(16, 42, 2, UIntPtr.Zero); Thread.Sleep(30); } }
+  public static void Paste() { keybd_event(17, 29, 0, UIntPtr.Zero); keybd_event(86, 47, 0, UIntPtr.Zero); keybd_event(86, 47, 2, UIntPtr.Zero); keybd_event(17, 29, 2, UIntPtr.Zero); }
+  public static void Chars(IntPtr top, string s) { foreach (var c in s) { SendMessage(View(top), 0x102, (IntPtr)c, (IntPtr)1); Thread.Sleep(20); } }
+}
+'@
+}
 switch ($a) {
   'clip-set' { [Windows.Forms.Clipboard]::SetText([IO.File]::ReadAllText($p1)) }
   'clip-get' { [IO.File]::WriteAllText($p1, [Windows.Forms.Clipboard]::GetText()) }
@@ -67,40 +89,13 @@ public static class NdTop {
     $d = Get-ChildItem "$env:APPDATA\NeoDesk*" -Directory | Select-Object -First 1; if (-not $d) { $d = New-Item -ItemType Directory "$env:APPDATA\NeoDesk Desktop" }
     New-Item -ItemType Directory -Force "$($d.FullName)\config\peers" | Out-Null; Copy-Item $p2 "$($d.FullName)\config\peers\$p1.toml" -Force; "$($d.FullName)" }
   'start2' { Start-Process -FilePath $app -ArgumentList $(if ($p3) { "--$p1 $p2 --password $p3" } else { "--$p1 $p2" }) }
-  'field' { # brings the app's window with this in its title to the front, clicks into its password field and gives the title
-    $q = Get-Process neodesk -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like "*$p1*" } | Select-Object -First 1; if (-not $q) { 'no window'; break }
-    (New-Object -ComObject WScript.Shell).AppActivate($q.Id) | Out-Null; Start-Sleep -Milliseconds 800
-    # Into the dialog's field, which is a little above the middle of the 1024x768 screen
-    Add-Type -Namespace Nd -Name Ms -MemberDefinition '[DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e);'
-    [Windows.Forms.Cursor]::Position = New-Object Drawing.Point 512, 371; Start-Sleep -Milliseconds 200; [Nd.Ms]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); [Nd.Ms]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 500
-    $q.MainWindowTitle }
-  'probe' { # p1: the window's title has this, p2: the text. Says who has the keyboard, then tries four ways to type; which one got through is seen in the pictures and in the field's value
-    Add-Type -TypeDefinition @'
-using System; using System.Text; using System.Threading; using System.Runtime.InteropServices;
-public static class NdKb {
-  [StructLayout(LayoutKind.Sequential)] public struct G { public int cb, flags; public IntPtr active, focus, capture, menu, move, caret; public int l, t, r, b; }
-  [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint t, ref G g); [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p); [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
-  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n); [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
-  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string n);
-  [DllImport("user32.dll")] static extern bool AttachThreadInput(uint a, uint b, bool on); [DllImport("user32.dll")] static extern IntPtr SetFocus(IntPtr h);
-  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, IntPtr l); [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte sc, uint f, UIntPtr e);
-  [DllImport("user32.dll")] static extern short VkKeyScan(char c); [DllImport("user32.dll")] static extern uint MapVirtualKey(uint c, uint t);
-  static string N(IntPtr h) { var c = new StringBuilder(200); var t = new StringBuilder(200); GetClassName(h, c, 200); GetWindowText(h, t, 200); return h + " " + c + " '" + t + "'"; }
-  public static string Focus() { var f = GetForegroundWindow(); uint p; var g = new G(); g.cb = Marshal.SizeOf(typeof(G)); GetGUIThreadInfo(GetWindowThreadProcessId(f, out p), ref g); return "foreground " + N(f) + " of " + p + ", keyboard " + N(g.focus); }
-  static IntPtr View(IntPtr top) { var v = FindWindowEx(top, IntPtr.Zero, "FLUTTERVIEW", null); if (v != IntPtr.Zero) return v; for (var c = FindWindowEx(top, IntPtr.Zero, null, null); c != IntPtr.Zero; c = FindWindowEx(top, c, null, null)) { v = View(c); if (v != IntPtr.Zero) return v; } return IntPtr.Zero; }
-  public static string ToView(IntPtr top) { uint p; var v = View(top); var me = GetCurrentThreadId(); var it = GetWindowThreadProcessId(top, out p); AttachThreadInput(me, it, true); SetFocus(v); AttachThreadInput(me, it, false); return "view " + N(v); }
-  public static void Keys(string s) { foreach (var c in s) { var k = VkKeyScan(c); bool sh = (k & 0x100) != 0; byte vk = (byte)k; if (sh) keybd_event(16, 42, 0, UIntPtr.Zero); keybd_event(vk, (byte)MapVirtualKey(vk, 0), 0, UIntPtr.Zero); keybd_event(vk, (byte)MapVirtualKey(vk, 0), 2, UIntPtr.Zero); if (sh) keybd_event(16, 42, 2, UIntPtr.Zero); Thread.Sleep(30); } }
-  public static void Paste() { keybd_event(17, 29, 0, UIntPtr.Zero); keybd_event(86, 47, 0, UIntPtr.Zero); keybd_event(86, 47, 2, UIntPtr.Zero); keybd_event(17, 29, 2, UIntPtr.Zero); }
-  public static void Chars(IntPtr top, string s) { foreach (var c in s) { SendMessage(View(top), 0x102, (IntPtr)c, (IntPtr)1); Thread.Sleep(20); } }
-}
-'@
-    $here = $PSCommandPath; $top = [IntPtr](Get-Process neodesk -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like "*$p1*" } | Select-Object -First 1).MainWindowHandle
-    "1 before: $([NdKb]::Focus())"; & $here field $p1 | Out-Null; "2 after the click: $([NdKb]::Focus())"
-    [NdKb]::Keys($p2); Start-Sleep 1; & $here shot 'C:\t\out\probe-keys-windows.png'; "3 keys: $([NdKb]::Focus())"
-    "4 focus set: $([NdKb]::ToView($top)), $([NdKb]::Focus())"; [NdKb]::Keys($p2); Start-Sleep 1; & $here shot 'C:\t\out\probe-focus-keys-windows.png'
-    [Windows.Forms.Clipboard]::SetText($p2); [NdKb]::Paste(); Start-Sleep 1; & $here shot 'C:\t\out\probe-paste-windows.png'
-    [NdKb]::Chars($top, $p2); Start-Sleep 1; & $here shot 'C:\t\out\probe-chars-windows.png'; "5 end: $([NdKb]::Focus())" }
+  'person' { # p1: the window's title has this, p2: a password. Answers the prompt with mouse and keys alone, as a person does, once after a click away to the taskbar; says who had the keyboard each time
+    Use-Kb; Add-Type -Namespace Nd -Name Ms -MemberDefinition '[DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e);'
+    function Click-At($x, $y) { [Windows.Forms.Cursor]::Position = New-Object Drawing.Point $x, $y; Start-Sleep -Milliseconds 250; [Nd.Ms]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 60; [Nd.Ms]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 700 }
+    # The field is a little above the middle of the 1024x768 screen, the taskbar at its bottom
+    "at first: $([NdKb]::Focus())"; Click-At 512 371; "after a click into the field: $([NdKb]::Focus())"
+    Click-At 90 745; "after a click on the taskbar: $([NdKb]::Focus())"; Click-At 512 371; "back in the field: $([NdKb]::Focus())"
+    [NdKb]::Keys($p2); Start-Sleep 1; & $PSCommandPath shot 'C:\t\out\tunnels-typed-windows.png'; [Windows.Forms.SendKeys]::SendWait('{ENTER}') }
   'receiver-end' { Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -match 'w\.ps1"? receiver' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force } }
   'receiver' {
     $f = New-Object Windows.Forms.Form; $f.Text = 'receiver'; $f.StartPosition = 'Manual'; $f.Left = 0; $f.Top = 330; $f.Width = 700; $f.Height = 380; $f.TopMost = $true
