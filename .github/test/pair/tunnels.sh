@@ -20,13 +20,19 @@ changed(){ (rm -f /tmp/first; $2 18080 >/tmp/first 2>/dev/null) & sleep 7; $3 $P
  $5 $P2; eq "$($2 18080 30)" PAGE "$1: a new window with the new password opens the tunnel"; $4 $P >/dev/null; sleep 3; }
 lfresh(){ lend; bgl "neodesk --port-forward $WID --password $1"; sleep 10; }; wfresh(){ wend; wbg start2 port-forward $LID $1; sleep 12; }
 lget_(){ curl -s -m ${2:-60} http://127.0.0.1:$1/m.txt; }; lanswer(){ x "w=\$(xdotool search --onlyvisible --name $WID | tail -1); xdotool windowactivate \$w; sleep .5; xdotool type --delay 40 $1; xdotool key Return"; }; lset(){ nd --password $1; }
-wget2(){ (cd $T; timeout 70 curl.exe -s -m ${2:-60} http://127.0.0.1:$1/m.txt </dev/null | tr -d '\r'); }; wanswer(){ local t; t=$(w field $LID | tail -1); rec "INFO $(ui -Action text -Title "$t" -Text "$1" | tail -1 | tr '\t' ' ')"; sleep 1; w shot 'C:\t\out\tunnels-typed-windows.png'; ui -Action keys -Title "$t" -Text '{ENTER}' >/dev/null; }; wset(){ w nd password $1; }
+wget2(){ (cd $T; timeout 70 curl.exe -s -m ${2:-60} http://127.0.0.1:$1/m.txt </dev/null | tr -d '\r'); }; wanswer(){ local t o; t=$(w field $LID | tail -1); ui -Action dump -Title "$t" > $O/dump-password.txt
+ # The field by its role (42: text) and name, else whatever is called so; click and typing in one go
+ o=$(ui -Action type -Title "$t" -Name '*assword*' -Role 42 -Text "$1"); case "$o" in *TYPED*) ;; *) o="$o, then $(ui -Action type -Title "$t" -Name 'Enter your password*' -Text "$1")";; esac
+ rec "INFO $(echo "$o" | tr '\t\n' '  ' | cut -c1-200)"; sleep 1; w shot 'C:\t\out\tunnels-typed-windows.png'; rec "INFO $(ui -Action click -Title "$t" -Name OK | tr '\t\n' '  ' | cut -c1-120)"; }; wset(){ w nd password $1; }
 w receiver-end
 # Linux calls, Windows is the computer
 ltun(){ lend; d=$(ls -d /home/lab/.config/*eo[dD]esk* | head -1); mkdir -p "$d/peers"; printf "port_forwards = [$1]\n[info]\nplatform = 'Windows'\n" > "$d/peers/$WID.toml"; chown -R lab:lab "$d"
  bgl "neodesk --port-forward $WID --password $P"; for _ in $(seq 25); do [ "$(ss -ltn | grep -cE '127.0.0.1:(1808[01]|13389) ')" = $2 ] && break; sleep 1; done; sleep 2; [ "$(ss -ltn | grep -cE '127.0.0.1:(1808[01]|13389) ')" = $2 ] && rec "PASS Linux to Windows: $2 tunnels are open" || rec "FAIL Linux to Windows: not $2 tunnels"; }
-ltun "$two" 2; verdict "Linux to Windows, two tunnels at once" $LINUX_IS "$(timeout 150 python3 /tmp/burst.py $N 20 $pages)"; shot tunnels-lw-two
+ltun "$two" 2; if [ -z "$ONLY_PASSWORD" ]; then
+verdict "Linux to Windows, two tunnels at once" $LINUX_IS "$(timeout 150 python3 /tmp/burst.py $N 20 $pages)"; shot tunnels-lw-two
+fi
 lend; bgl "neodesk --port-forward $WID"; sleep 10; if [ "$LINUX_IS" = new ]; then changed "Linux to Windows" lget_ lanswer wset lfresh; fi
+if [ -z "$ONLY_PASSWORD" ]; then
 ltun "$two, [13389, \"\", 3389]" 3
 (xl "setsid nohup xfreerdp3 /v:127.0.0.1:13389 /u:$RU '/p:$RP' /cert:ignore /size:900x600 >/tmp/rdp.log 2>&1 &"); sleep 1
 verdict "Linux to Windows, three at once while Remote Desktop signs in" $LINUX_IS "$(timeout 150 python3 /tmp/burst.py $N 20 $pages)"
@@ -34,14 +40,17 @@ for _ in $(seq 15); do s=$(signedin); case "$s" in Active*) break;; esac; sleep 
 if [ "$LINUX_IS" = new ]; then case "$s" in Active*) rec "PASS Linux to Windows: Remote Desktop through the tunnel is signed in: $s";; *) rec "FAIL Linux to Windows: no Remote Desktop session: $s, $(tail -3 /tmp/rdp.log | tr '\n' ' ' | cut -c1-300)";; esac
  verdict "Linux to Windows, beside the open Remote Desktop" new "$(timeout 150 python3 /tmp/burst.py $N 20 $pages)"; case "$(signedin)" in Active*) rec "PASS Linux to Windows: Remote Desktop is still there";; *) rec "FAIL Linux to Windows: Remote Desktop is gone: $(signedin)";; esac; fi
 pkill xfreerdp3; w rdp-end $RU; lend
+fi
 # Windows calls, Linux is the computer; its Remote Desktop tunnel leads on to Windows
 wtun(){ wend; printf "port_forwards = [$1]\n[info]\nplatform = 'Linux'\n" > $T/pf.toml; w peer $LID 'C:\t\pf.toml'; wbg start2 port-forward $LID $P; n=0; for _ in $(seq 25); do n=$(w ports); [ "$n" = $2 ] && break; sleep 1; done; sleep 2; [ "$n" = $2 ] && rec "PASS Windows to Linux: $2 tunnels are open" || rec "FAIL Windows to Linux: $n tunnels, not $2"; }
 wburst(){ timeout 160 powershell.exe -NoProfile -ExecutionPolicy Bypass -File 'C:\t\wl\w.ps1' burst $N 20 18080=PAGE 18081=OTHER </dev/null 2>&1 | tr -d '\r' | tail -1; }
-cd $T; wtun "$two" 2; verdict "Windows to Linux, two tunnels at once" $WINDOWS_IS "$(wburst)"; shot tunnels-wl-two
+cd $T; wtun "$two" 2; [ -n "$ONLY_PASSWORD" ] || verdict "Windows to Linux, two tunnels at once" $WINDOWS_IS "$(wburst)"
 wend; wbg start2 port-forward $LID; sleep 12; if [ "$WINDOWS_IS" = new ]; then changed "Windows to Linux" wget2 wanswer lset wfresh; fi
+if [ -z "$ONLY_PASSWORD" ]; then
 wtun "$two, [13389, \"$GW\", 3389]" 3; printf %s "$RP" > $T/rdp.txt; w mstsc 13389 $RU 'C:\t\rdp.txt'; rm -f $T/rdp.txt
 verdict "Windows to Linux, three at once while Remote Desktop signs in" $WINDOWS_IS "$(wburst)"
 for _ in $(seq 15); do s=$(signedin); case "$s" in Active*) break;; esac; sleep 2; done; sleep 4; shot tunnels-wl-rdp
 if [ "$WINDOWS_IS" = new ]; then case "$s" in Active*) rec "PASS Windows to Linux: Remote Desktop through the tunnel is signed in: $s";; *) rec "FAIL Windows to Linux: no Remote Desktop session: $s";; esac
  verdict "Windows to Linux, beside the open Remote Desktop" new "$(wburst)"; case "$(signedin)" in Active*) rec "PASS Windows to Linux: Remote Desktop is still there";; *) rec "FAIL Windows to Linux: Remote Desktop is gone: $(signedin)";; esac; fi
+fi
 w rdp-end $RU; wend; pkill -f 'http.server 808'; w web-end; cd /

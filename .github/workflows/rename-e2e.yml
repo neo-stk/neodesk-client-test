@@ -61,7 +61,7 @@ on:
         description: "pair: the Desktop release run with the Linux build, when desktop_run has only the Windows one"
         default: ""
       pair_parts:
-        description: "pair: what to check, of sessions, displays, files, signin and tunnels; autologin-old: auto login with old_desktop on both sides"
+        description: "pair: what to check, of sessions, displays, files, signin and tunnels (password: of them only the changed password); autologin-old: auto login with old_desktop on both sides"
         default: "sessions displays files signin"
       kx_old_desktop:
         description: "console, win-desktop: a released Desktop (e.g. desktop-v1.6.0-rc.3) for sessions between it and desktop_run in both directions, with the key exchange version each ran (empty: skipped)"
