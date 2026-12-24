@@ -258,8 +258,16 @@ def main():
         return
     device = pending[0]["device_id"]
     check("the admin approves it", console.call("POST", f"/api/enrollment/approve/{device}", {})[0] == 200)
-    # The quick reconnects of a waiting agent use up a minute's connections
-    online = wait_for(lambda: console.json("GET", "/api/mesh/status")[1].get("agents_online"), 150)
+    # A waiting agent comes back after a pause of its own, and its reconnects
+    # count for the server's limit (neodesk#1348). The status counts every
+    # open connection, the device is online once the agent signed in.
+    since = time.monotonic()
+
+    def signed_in():
+        return any(d["id"] == device and d.get("online") for d in console.json("GET", "/api/devices")[1]["devices"])
+
+    online = wait_for(signed_in, 480)
+    record("INFO", "from the approval to online", f"{time.monotonic() - since:.0f} s")
     if not check("the agent is online", online, online):
         return
 

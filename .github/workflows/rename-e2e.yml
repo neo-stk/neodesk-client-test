@@ -1298,7 +1298,7 @@ jobs:
     needs: console-server-build
     if: contains(inputs.jobs, 'mesh')
     runs-on: windows-2025
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
         with:
