@@ -15,7 +15,7 @@ fi
 # auto login goes only with Lock after session end, which leaves Windows locked
 if [ "$LINUX_IS" = "$WINDOWS_IS" ]; then
  # keep <password>: the account's, and the one the caller saved
- keep(){ PW=$1; printf %s "$PW" > $T/pw.txt; rec "INFO account password: $(w account-password 'C:\t\pw.txt')"; rm -f $T/pw.txt; saved "lock_after_session_end = true
+ keep(){ PW=$1; printf %s "$PW" > $T/pw.txt; case "$(w account-password 'C:\t\pw.txt')" in *"takes it: True"*) rec "PASS the Windows account has the password";; *) rec "FAIL the Windows account doesn't take the password";; esac; rm -f $T/pw.txt; saved "lock_after_session_end = true
 [options]
 os-password = '$PW'
 auto-login = 'Y'"; }
