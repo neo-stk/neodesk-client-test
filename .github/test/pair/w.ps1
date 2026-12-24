@@ -98,7 +98,7 @@ public static class NdTop {
     "at first: $([NdKb]::Focus())"; Click-At 512 371; "after a click into the field: $([NdKb]::Focus())"
     Click-At 90 745; "after a click on the taskbar: $([NdKb]::Focus())"; Click-At 512 371; "back in the field: $([NdKb]::Focus())"
     [NdKb]::Keys($p2); Start-Sleep 1; & $PSCommandPath shot 'C:\t\out\tunnels-typed-windows.png'; [Windows.Forms.SendKeys]::SendWait('{ENTER}') }
-  'trust-front' { Import-Certificate -FilePath C:\t\ca.crt -CertStoreLocation Cert:\LocalMachine\Root | Out-Null; Add-Content C:\Windows\System32\drivers\etc\hosts "`n$p1 console.lab"; "front: $((curl.exe -s -o NUL -w '%{http_code}' https://console.lab/api/health) )" }
+  'trust-front' { Import-Certificate -FilePath C:\t\ca.crt -CertStoreLocation Cert:\LocalMachine\Root | Out-Null; Add-Content C:\Windows\System32\drivers\etc\hosts "`n$p1 console.lab"; "front: $((curl.exe -s --ssl-no-revoke --retry 8 --retry-delay 1 --retry-all-errors -o NUL -w '%{http_code}' https://console.lab/api/health) )" }
   'service-join' { Expand-Archive C:\t\svc.zip C:\t\svc -Force; $i = Get-ChildItem C:\t\svc -Recurse -Filter install.ps1 | Select-Object -First 1; & $i.FullName 2>&1 | Select-Object -Last 2
     $t = [IO.File]::ReadAllText($p1).Trim(); (& $svc --enroll --server $p2 --key $p3 --token $t --api $p4 2>&1 | Select-Object -Last 1) -replace [regex]::Escape($t), '<token>'; Restart-Service 'NeoDesk Headless'; "service: $((Get-Service 'NeoDesk Headless').Status)" }
   'service-id' { & $svc --get-id 2>$null | Select-Object -Last 1 }

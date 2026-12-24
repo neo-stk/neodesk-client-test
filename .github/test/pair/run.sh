@@ -3,6 +3,7 @@
 . /mnt/c/t/wl/lib.sh; K=$(cat $T/key)
 runs(){ # start or end: both computers run what the job installed
  for c in "Windows $(w nd version)|$(cat $T/want-windows)" "Linux $(nd --version)|$(cat $T/want-linux)"; do [[ "${c%%|*}" == "${c%% *} "${c##*|} ]] && rec "PASS $1: ${c%%|*}" || { rec "FAIL $1: ${c%%|*}, not ${c##*|}"; [ "$1" = end ] || exit 1; }; done; }
+lend(){ pkill -f -- '[n]eodesk --(connect|file-transfer|terminal|view-camera|port-forward)'; pkill -f -- '[n]eodesk.* --cm'; sleep 1.5; }
 [ "$PARTS" = service ] && { . $T/wl/service.sh; rec "PASS end: the service part ran through"; exit; }
 runs start
 bgl 'neodesk --server >/tmp/server.log 2>&1'; for _ in $(seq 30); do [[ "$(nd --get-id)" =~ ^[0-9]{6,}$ ]] && break; sleep 1; done
@@ -25,7 +26,6 @@ clips(){ # $1 what
 linwin(){ x 'for w in $(xdotool search --onlyvisible --name .); do xdotool getwindowname $w; done' 2>/dev/null | sort -u | tr '\n' ';'; }
 none(){ # $1 what: neither side takes the other's clipboard
  lput "Linux $1"; wput "Windows $1"; sleep .5; lput "Linux neu $1"; sleep 2; eq "$(wget_)" "Windows $1" "$1: nothing from Linux to Windows"; wput "Windows neu $1"; sleep 2; eq "$(lget)" "Linux neu $1" "$1: nothing from Windows to Linux"; }
-lend(){ pkill -f -- '[n]eodesk --(connect|file-transfer|terminal|view-camera|port-forward)'; pkill -f -- '[n]eodesk.* --cm'; sleep 1.5; }
 wend(){ w kill '(connect|file-transfer|terminal|view-camera|port-forward)'; sleep 3; pkill -f -- '[n]eodesk.* --cm'; sleep 1; }
 for part in ${PARTS:-sessions displays files signin}; do . $T/wl/$part.sh; done; runs end
 shot end; cp -r /home/lab/.local/share/logs $O/linux-logs 2>/dev/null; cp -r "/mnt/c/ProgramData/NeoDesk Desktop" $O/windows-logs 2>/dev/null; true

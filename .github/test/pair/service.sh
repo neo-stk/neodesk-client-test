@@ -2,8 +2,10 @@
 apt-get install -y -qq --no-install-recommends tesseract-ocr openssl ca-certificates >/dev/null 2>&1
 cd /srv/nd; openssl req -x509 -newkey rsa:2048 -nodes -days 2 -keyout ca.key -out ca.crt -subj "/CN=pair CA" >/dev/null 2>&1; openssl req -newkey rsa:2048 -nodes -keyout front.key -out front.csr -subj "/CN=console.lab" >/dev/null 2>&1
 printf 'subjectAltName=DNS:console.lab\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n' > ext; openssl x509 -req -in front.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 2 -extfile ext -out front.crt >/dev/null 2>&1
-cp ca.crt /usr/local/share/ca-certificates/pair.crt; update-ca-certificates >/dev/null 2>&1; echo "127.0.0.1 console.lab" >> /etc/hosts; cp ca.crt $T/ca.crt; (setsid nohup python3 -u $T/wl/front.py >/tmp/front.log 2>&1 &); w trust-front $IP | tee -a $O/opts.txt
-for o in "custom-rendezvous-server $IP" "relay-server $IP" "key $K" "api-server https://console.lab" "allow-auto-update N"; do nd --option $o; done; bgl 'neodesk --server >/tmp/server.log 2>&1'; sleep 6; LID=$(nd --get-id)
+cp ca.crt /usr/local/share/ca-certificates/pair.crt; update-ca-certificates >/dev/null 2>&1; echo "127.0.0.1 console.lab" >> /etc/hosts; cp ca.crt $T/ca.crt; (setsid nohup python3 -u $T/wl/front.py >/tmp/front.log 2>&1 &); f=$(w trust-front $IP | tail -1); echo "$f" >> $O/opts.txt; [[ $f =~ [1-5][0-9][0-9]$ ]] || { rec "FAIL Windows does not reach the https address [$f]"; cat /tmp/front.log; return; }
+# The options go to the service that runs, so it starts first
+bgl 'neodesk --server >/tmp/server.log 2>&1'; for _ in $(seq 30); do [[ "$(nd --get-id)" =~ ^[0-9]{6,}$ ]] && break; sleep 1; done
+for o in "custom-rendezvous-server $IP" "relay-server $IP" "key $K" "api-server https://console.lab" "allow-auto-update N"; do nd --option $o; got=$(nd --option ${o%% *}); echo "linux ${o%% *}=$got" >> $O/opts.txt; [ "$got" = "${o#* }" ] || { rec "FAIL the caller's ${o%% *} is [$got]"; return; }; done; sleep 6; LID=$(nd --get-id)
 python3 $T/wl/api.py login $LID "$(ls -d /home/lab/.config/*eo[dD]esk* | head -1)/NeoDesk Desktop_local.toml"; chown -R lab:lab /home/lab/.config
 python3 $T/wl/api.py token > $T/token.txt; w service-join 'C:\t\token.txt' $IP "$K" "http://$IP:21114" | tee -a $O/opts.txt; rm -f $T/token.txt; sleep 10; WID=$(w service-id); rec "INFO Linux $LID, Windows $WID, $(w service-version)"
 [[ $WID =~ ^[0-9]{6,}$ ]] && rec "PASS the service is installed and has joined" || { rec "FAIL the service has no ID"; return; }
