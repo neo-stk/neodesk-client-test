@@ -93,9 +93,11 @@ def main(e, c, device_id, password):
                           input=f"lock_after_session_end = true\n[options]\nos-password = '{person_password}'\nauto-login = 'Y'\n[info]\nplatform = 'Linux'\n")
     e.info("l: the caller keeps the person's password", kept.returncode)
     # An open desktop: a window with the focus notes every key it gets
+    e.sh("command -v xev || sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq x11-utils")
     e.sh(f"sudo -u {e.LINUX_PERSON} env DISPLAY=:0 XAUTHORITY=/home/{e.LINUX_PERSON}/.Xauthority sh -c 'nohup xev -event keyboard > /tmp/nd-keys.txt 2>&1 &'")
     time.sleep(3)
     typed = lambda: int(e.sh("grep -c KeyPress /tmp/nd-keys.txt")[1].strip().splitlines()[-1] or 0)  # noqa: E731
+    e.check("l: a window on the desktop notes keys", bool(e.sh("pgrep -x xev")[1].strip()))
     keys, sessions = typed(), logged(e, opened)
     caller(e, screen, "--connect", device_id, password, lambda: logged(e, opened) > sessions, 60, 12)
     e.check("l: a session with auto login reaches the open desktop", logged(e, opened) > sessions, logged(e, opened) - sessions)

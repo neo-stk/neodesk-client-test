@@ -61,7 +61,7 @@ on:
         description: "pair: the Desktop release run with the Linux build, when desktop_run has only the Windows one"
         default: ""
       pair_parts:
-        description: "pair: what to check, of sessions, displays, files and signin"
+        description: "pair: what to check, of sessions, displays, files and signin; autologin-old: auto login with old_desktop on both sides"
         default: "sessions displays files signin"
       kx_old_desktop:
         description: "console, win-desktop: a released Desktop (e.g. desktop-v1.6.0-rc.3) for sessions between it and desktop_run in both directions, with the key exchange version each ran (empty: skipped)"
@@ -856,7 +856,11 @@ jobs:
         if: matrix.part == 'linux-desktop' || matrix.part == 'linux-sealing' || matrix.part == 'linux-login' || matrix.part == 'linux-session'
         run: |
           set -euo pipefail
-          gh run download "${{ inputs.desktop_run }}" -R "$SRC" -p "neodesk-*-x86_64.deb" -D run-desktop
+          if [ "${{ matrix.mode }}" = old ]; then  # linux-login with the released version, to tell the app's fault from the test's
+            gh release download "${{ inputs.old_desktop }}" -R "$SRC" -D run-desktop -p "neodesk-*-linux-x86_64.deb"
+          else
+            gh run download "${{ inputs.desktop_run }}" -R "$SRC" -p "neodesk-*-x86_64.deb" -D run-desktop
+          fi
           find run-desktop -type f
       - name: NeoDesk Headless of desktop_run, for the rules, Wazuh and response parts
         if: (endsWith(matrix.part, '-rules') || endsWith(matrix.part, '-wazuh') || endsWith(matrix.part, '-response')) && matrix.part != 'win-desktop-wazuh'
@@ -1169,10 +1173,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { windows: new, linux: new }
-          - { windows: new, linux: old }
-          - { windows: old, linux: new }
+        # With the part autologin-old the released version on both sides, to
+        # tell the app's fault from the test's
+        include: ${{ fromJSON(contains(inputs.pair_parts, 'autologin-old') && '[{"windows":"old","linux":"old"}]' || '[{"windows":"new","linux":"new"},{"windows":"new","linux":"old"},{"windows":"old","linux":"new"}]') }}
     name: pair Windows ${{ matrix.windows }}, Linux ${{ matrix.linux }}
     runs-on: windows-2025
     timeout-minutes: 60
@@ -1244,7 +1247,7 @@ jobs:
         shell: bash
         run: |
           bash .github/test/published-releases.sh allow
-          if [ -s /c/t/pass ] && [ -s /c/t/trace.txt ]; then sed -e "s/$(tr -d '\r\n' < /c/t/pass)/***/g" -e "s/Nd-[A-Za-z0-9]*-a1!/***/g" /c/t/trace.txt > /c/t/out/trace.txt; fi
+          if [ -s /c/t/pass ] && [ -s /c/t/trace.txt ]; then sed -e "s/$(tr -d '\r\n' < /c/t/pass)/***/g" -e "s/Nd-[A-Za-z0-9]*-a1!/***/g" -e "s/ndlab[a-z0-9]*a1B/***/g" /c/t/trace.txt > /c/t/out/trace.txt; fi
           grep -E '^FAIL' /c/t/out/results.txt || true
           grep -q '^PASS end:' /c/t/out/results.txt && ! grep -q '^FAIL' /c/t/out/results.txt
       - uses: actions/upload-artifact@v4
