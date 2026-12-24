@@ -19,7 +19,7 @@ changed(){ (rm -f /tmp/first; $2 18080 >/tmp/first 2>/dev/null) & sleep 7; $3 $P
  eq "$($2 18081 30)" OTHER "$1: the next connection needs no question"
  $5 $P2; eq "$($2 18080 30)" PAGE "$1: a new window with the new password opens the tunnel"; $4 $P >/dev/null; sleep 3; }
 lfresh(){ lend; bgl "neodesk --port-forward $WID --password $1"; sleep 10; }; wfresh(){ wend; wbg start2 port-forward $LID $1; sleep 12; }
-lget_(){ curl -s -m ${2:-60} http://127.0.0.1:$1/m.txt; }; lanswer(){ x "w=\$(xdotool search --onlyvisible --name $WID | tail -1); xdotool windowactivate \$w; sleep .5; xdotool type --delay 40 $1; xdotool key Return"; }; lset(){ nd --password $1; }
+lget_(){ curl -s -m ${2:-60} http://127.0.0.1:$1/m.txt; }; lanswer(){ x "w=\$(xdotool search --onlyvisible --name $WID | tail -1); xdotool windowactivate \$w; sleep .5; xdotool type --delay 120 $1; sleep .5; xdotool key Return"; }; lset(){ nd --password $1; }
 wget2(){ (cd $T; timeout 70 curl.exe -s -m ${2:-60} http://127.0.0.1:$1/m.txt </dev/null | tr -d '\r'); }; wanswer(){ local t o; t=$(w field $LID | tail -1); ui -Action dump -Title "$t" > $O/dump-password.txt
  # The field by its role (42: text) and name, else whatever is called so; click and typing in one go
  o=$(ui -Action type -Title "$t" -Name '*assword*' -Role 42 -Text "$1"); case "$o" in *TYPED*) ;; *) o="$o, then $(ui -Action type -Title "$t" -Name 'Enter your password*' -Text "$1")";; esac

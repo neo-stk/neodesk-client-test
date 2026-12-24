@@ -3,7 +3,8 @@
 export DEBIAN_FRONTEND=noninteractive; T=/mnt/c/t
 apt-get update -qq >/dev/null; apt-get install -y -qq --no-install-recommends xvfb openbox xdotool xclip dbus-x11 imagemagick x11-utils x11-xserver-utils xterm fuse3 python3 curl iproute2 file desktop-file-utils >/dev/null 2>&1
 apt-get install -y -qq --no-install-recommends $T/linux.deb >/tmp/deb.log 2>&1 || tail -5 /tmp/deb.log; dpkg-query -W neodesk
-head -c 12 /dev/urandom | base64 | tr -dc A-Za-z0-9 > $T/pass
+# Lowercase and digits: typed with Shift, a character gets lost now and then on a slow machine
+head -c 40 /dev/urandom | base64 | tr -dc a-z0-9 | head -c 16 > $T/pass
 id lab >/dev/null 2>&1 || useradd -m -u 1001 -s /bin/bash lab
 cp $T/wl/loginctl /usr/bin/loginctl 2>/dev/null; chmod 755 /usr/bin/loginctl
 install -d -o lab -m 700 /run/user/1001; mkdir -p /srv/nd; cp $T/server /srv/nd/server; chmod 755 /srv/nd/server
