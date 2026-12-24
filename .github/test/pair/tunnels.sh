@@ -42,6 +42,8 @@ if [ "$LINUX_IS" = new ]; then case "$s" in Active*) rec "PASS Linux to Windows:
 pkill xfreerdp3; w rdp-end $RU; lend
 fi
 # Windows calls, Linux is the computer; its Remote Desktop tunnel leads on to Windows
+# WSL passes ports that listen on Linux on to Windows, so nothing of the Linux caller may be left
+lend; for _ in $(seq 10); do ss -ltn | grep -qE '127.0.0.1:(1808[01]|13389) ' || break; sleep 1; done; ss -ltn | grep -qE '127.0.0.1:(1808[01]|13389) ' && rec 'FAIL a tunnel of the Linux caller is still open'
 wtun(){ wend; printf "port_forwards = [$1]\n[info]\nplatform = 'Linux'\n" > $T/pf.toml; w peer $LID 'C:\t\pf.toml'; wbg start2 port-forward $LID $P; n=0; for _ in $(seq 25); do n=$(w ports); [ "$n" = $2 ] && break; sleep 1; done; sleep 2; [ "$n" = $2 ] && rec "PASS Windows to Linux: $2 tunnels are open" || rec "FAIL Windows to Linux: $n tunnels, not $2"; }
 wburst(){ timeout 160 powershell.exe -NoProfile -ExecutionPolicy Bypass -File 'C:\t\wl\w.ps1' burst $N 20 18080=PAGE 18081=OTHER </dev/null 2>&1 | tr -d '\r' | tail -1; }
 cd $T; wtun "$two" 2; [ -n "$ONLY_PASSWORD" ] || verdict "Windows to Linux, two tunnels at once" $WINDOWS_IS "$(wburst)"
