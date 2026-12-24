@@ -64,7 +64,8 @@ def main(e, c, device_id, password):
     refused = "No active console user logged on|nobody is signed in|requires an active desktop session"
 
     # A session on the open desktop first, so a refusal later isn't the lab's
-    files = caller(e, screen, "--file-transfer", device_id, password, lambda: logged(e, "file transfer|FileTransfer"), 60, 3)
+    before = logged(e, opened)
+    files = caller(e, screen, "--file-transfer", device_id, password, lambda: logged(e, opened) > before, 60, 8)
     if not e.check("l: a file transfer reaches the open desktop", bool(files), files):
         return
     base = logged(e, refused)
