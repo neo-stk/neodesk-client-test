@@ -73,10 +73,11 @@ def main(e, c, device_id, password):
     e.check("l: and stays open", logged(e, refused) == base, logged(e, refused) - base)
 
     # Auto login goes only with Lock after session end. The app seals the
-    # password it keeps; a plain value is read as one from before.
+    # password it keeps; a plain value is read as one from before. An entry
+    # that doesn't name the computer's system is removed.
     e.sh(f"sudo mkdir -p '{folder}/peers'")
     kept = subprocess.run(["sudo", "tee", f"{folder}/peers/{device_id}.toml"], text=True, stdout=subprocess.DEVNULL,
-                          input=f"lock_after_session_end = true\n[options]\nos-password = '{person_password}'\nauto-login = 'Y'\n")
+                          input=f"lock_after_session_end = true\n[options]\nos-password = '{person_password}'\nauto-login = 'Y'\n[info]\nplatform = 'Linux'\n")
     e.info("l: the caller keeps the person's password", kept.returncode)
     # An open desktop: a window with the focus notes every key it gets
     e.sh(f"sudo -u {e.LINUX_PERSON} env DISPLAY=:0 XAUTHORITY=/home/{e.LINUX_PERSON}/.Xauthority sh -c 'nohup xev -event keyboard > /tmp/nd-keys.txt 2>&1 &'")

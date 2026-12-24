@@ -92,7 +92,7 @@ def main(e, c):
     privacy = e.MODE != "plain"
     peers = next((HOME / "Library/Preferences").glob("*eo[dD]esk*"), HOME / "Library/Preferences/sk.neode.NeoDesk-Desktop") / "peers"
     peers.mkdir(parents=True, exist_ok=True)
-    (peers / f"{device_id}.toml").write_text(f"lock_after_session_end = true\nprivacy_mode = {str(privacy).lower()}\n", encoding="utf-8")
+    (peers / f"{device_id}.toml").write_text(f"lock_after_session_end = true\nprivacy_mode = {str(privacy).lower()}\n[info]\nplatform = 'Mac OS'\n", encoding="utf-8")
     opened = host_log().count("Connection opened")
     caller = None
     try:

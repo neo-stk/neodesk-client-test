@@ -1,6 +1,6 @@
 # privacy mode and auto login on Windows (neodesk-client#386, #392)
-# saved <key = value lines>: what the caller keeps for the Windows computer
-saved(){ d=$(ls -d /home/lab/.config/*eo[dD]esk* | head -1); mkdir -p "$d/peers"; printf '%s\n' "$1" > "$d/peers/$WID.toml"; chown -R lab:lab "$d"; }
+# saved <key = value lines>: what the caller keeps for the Windows computer; without its system the app removes the entry
+saved(){ d=$(ls -d /home/lab/.config/*eo[dD]esk* | head -1); mkdir -p "$d/peers"; printf "%s\n[info]\nplatform = 'Windows'\n" "$1" > "$d/peers/$WID.toml"; chown -R lab:lab "$d"; }
 locked(){ [ "$(w locked)" = yes ]; }
 saved "privacy_mode = true"
 rec "INFO $(w opt enable-privacy-mode Y), saved in $(ls -d /home/lab/.config/*eo[dD]esk* /home/lab/.config/*eo[dD]esk*/peers/* | tr '\n' ' ')"; rec "INFO privacy window before: $(w privacy)"
