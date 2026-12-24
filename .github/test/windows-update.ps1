@@ -59,6 +59,25 @@ function Msi($what, $file, $log, [string[]]$props = @()) {
   Info "$what msiexec exit" $p.ExitCode
   return $p.ExitCode
 }
+# The remote printer, which the apps left out after 1.6.1 (neodesk#1272): the
+# printers, drivers and ports an older version set up
+function Printer-Parts {
+  $all = @(Get-Printer -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'NeoDesk*Printer' } | ForEach-Object { "printer $($_.Name)" })
+  $all += @(Get-PrinterDriver -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'RustDesk v4 Printer Driver' } | ForEach-Object { "driver $($_.Name)" })
+  $all + @(Get-PrinterPort -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'NeoDesk*Printer' } | ForEach-Object { "port $($_.Name)" })
+}
+function Old-Printer($what) { # set up by hand where the install didn't
+  Start-Service Spooler -ErrorAction SilentlyContinue
+  if (-not (Printer-Parts)) { Start-Process (App $oldDir) -ArgumentList '--install-remote-printer' -Wait; Start-Sleep 5 }
+  $script:printer = @(Printer-Parts); Info "$what the old version's printer" ($script:printer -join ', ')
+}
+function No-Printer($what, $dir) {
+  $left = @(Printer-Parts)
+  if ($script:printer.Count) { Check "$what the printer of the old version is gone, with its driver and port" { $left.Count -eq 0 } ($left -join ', ') }
+  else { Info "$what no printer to remove, the old version set none up" ($left -join ', ') }
+  $files = @(Get-ChildItem $dir -Recurse -ErrorAction SilentlyContinue | Where-Object { $_.Name -like '*printer*' } | ForEach-Object { $_.FullName.Substring($dir.Length) })
+  Check "$what no printer files are left in the app's folder" { $files.Count -eq 0 } ($files -join ', ')
+}
 function Online { try { (Invoke-RestMethod http://127.0.0.1:21114/api/health/detail).peers_online } catch { 0 } }
 # Joined: the server knows the ID and saw it online in the last two minutes.
 function Joined($id) {
@@ -127,7 +146,7 @@ Info 'UpgradeCode old/new' "$oldCode / $newCode"
 Check "Desktop MSI keeps the upgrade code of $oldName" { $oldCode -and $oldCode -eq $newCode }
 Check 'new Desktop MSI product name is NeoDesk Desktop' { (Msi-Property $newMsi.FullName 'ProductName') -eq 'NeoDesk Desktop' }
 # Without a desktop shortcut, to see that the update keeps that choice.
-Msi 'old Desktop' $oldMsi.FullName 'old-desktop.log' @('DESKTOPSHORTCUTS=0') | Out-Null
+Msi 'old Desktop' $oldMsi.FullName 'old-desktop.log' @('DESKTOPSHORTCUTS=0', 'PRINTER=1') | Out-Null
 $oldDir = Join-Path $pf $oldName
 Check "old Desktop installed in Program Files\$oldName" { Test-Path (App $oldDir) }
 Check "old service $oldName runs" { (Get-Service $oldName -ErrorAction Stop).Status -eq 'Running' }
@@ -145,11 +164,13 @@ Info 'connections to 21116' ((Get-NetTCPConnection -RemotePort 21116 -ErrorActio
 Server-Logs
 Info 'uninstall entries before' ((Uninstall-Entries) -join '; ')
 Shot 'old-desktop'
+Old-Printer 'MSI:'
 
 Msi 'new Desktop' $newMsi.FullName 'new-desktop.log' | Out-Null
 Start-Sleep 10
 $newDir = Join-Path $pf 'NeoDesk Desktop'
 Check 'NeoDesk Desktop installed in Program Files\NeoDesk Desktop' { Test-Path (App $newDir) }
+No-Printer 'MSI update:' $newDir
 $vi = (Get-Item (App $newDir) -ErrorAction SilentlyContinue).VersionInfo
 Info 'Desktop neodesk.exe file properties' "$($vi.ProductName) / $($vi.FileDescription) / $($vi.ProductVersion)"
 Check 'the Desktop exe says NeoDesk Desktop in its properties' { $vi.ProductName -eq 'NeoDesk Desktop' }
@@ -447,15 +468,17 @@ Server-Logs
 $oldExe = Get-ChildItem $env:OLD -Filter 'neodesk-*-windows-x86_64.exe' | Select-Object -First 1
 $newExe = Get-ChildItem $env:NEW_DESKTOP -Filter 'neodesk-*-x86_64.exe' | Select-Object -First 1
 Info 'old/new Desktop exe' "$($oldExe.Name) / $($newExe.Name)"
-Run-Exe $oldExe.FullName '--silent-install'; Start-Sleep 20
+Run-Exe $oldExe.FullName '--silent-install printer=1'; Start-Sleep 20
 Check "exe install: old service $oldName runs" { (Get-Service $oldName -ErrorAction Stop).Status -eq 'Running' }
 Set-Opt $oldDir 'custom-rendezvous-server' '127.0.0.1'
 Set-Opt $oldDir 'key' $key
 Set-Opt $oldDir 'rename-test-marker' 'exe-kept'
 $oldExeId = Get-Id $oldDir
+Old-Printer 'exe:'
 Info 'exe install: uninstall entries before' ((Uninstall-Entries) -join '; ')
 Run-Exe $newExe.FullName '--silent-install'; Start-Sleep 25
 Check 'exe update: service NeoDesk Desktop runs' { (Get-Service 'NeoDesk Desktop' -ErrorAction Stop).Status -eq 'Running' }
+No-Printer 'exe update:' $newDir
 if ($renamed) {
   Check "exe update: the old service $oldName is gone" { -not (Get-CimInstance Win32_Service -Filter "Name='$oldName'" -ErrorAction SilentlyContinue) }
   Check 'exe update: the old folder is gone' { -not (Test-Path (App $oldDir)) }
