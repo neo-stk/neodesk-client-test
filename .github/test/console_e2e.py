@@ -4204,10 +4204,12 @@ def mac_update_faults(prefix, new_dmg, old_programs, device_id):
     served[0].write_bytes(data[:middle] + bytes([data[middle] ^ 0xFF]) + data[middle + 1:])
     try:
         mac_restart_daemon(prefix)
+        # The restart can end an update that had just begun by itself
+        interrupted = mac_update_folders()
         refusal = lambda: [line for line in mac_root_log_lines(r"SHA256 mismatch") if new_dmg["name"] in line]  # noqa: E731
         said = wait_for(refusal, 240, 5)
         check(f"{prefix}: an image that isn't the signed one is refused: SHA256 mismatch", bool(said), (said or mac_root_log_lines())[-3:])
-        folders = mac_update_folders()
+        folders = [f for f in mac_update_folders() if f not in interrupted]
         check(f"{prefix}: a refused image: its download folder is gone", not folders, folders)
         mac_old_app_runs_on(prefix, "a refused image", old_programs, device_id)
     finally:
