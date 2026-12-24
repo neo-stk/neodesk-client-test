@@ -53,7 +53,7 @@ public static class NdTop {
     "$(if ($full) { 'shown' } else { 'hidden' }), windows: $($w -join ' '), screen $($b.Width)x$($b.Height), program: $(if ($q) { $q.CommandLine -join ' ' } else { 'none' })" }
   'rdp-on' { # Remote Desktop for a person of its own, whose password is in the file
     Set-ItemProperty 'HKLM:\System\CurrentControlSet\Control\Terminal Server' fDenyTSConnections 0; Enable-NetFirewallRule -DisplayGroup 'Remote Desktop' -ErrorAction SilentlyContinue
-    $c = [ADSI]'WinNT://.'; $u = $c.Create('User', 'ndrdp'); $u.SetPassword([IO.File]::ReadAllText($p1)); $u.SetInfo(); ([ADSI]'WinNT://./Administrators,group').Add('WinNT://./ndrdp,user'); "rdp: $((Get-Service TermService).Status)" }
+    $c = [ADSI]'WinNT://.'; $u = $c.Create('User', 'ndrdp'); $u.SetPassword([IO.File]::ReadAllText($p1)); $u.SetInfo(); net localgroup Administrators ndrdp /add | Out-Null; "rdp: $((Get-Service TermService).Status), may sign in: $((net localgroup Administrators) -contains 'ndrdp')" }
   'rdp-sessions' { $l = @(quser 2>$null) | Where-Object { $_ -match "^[> ]$p1\s" }; if ($l -match 'rdp-tcp#\d+\s+\d+\s+Active') { "Active $(($l | Select-Object -First 1).Trim() -replace '\s+', ' ')" } else { "none $l" } }
   'rdp-end' { Get-Process mstsc -ErrorAction SilentlyContinue | Stop-Process -Force; @(quser 2>$null) | Where-Object { $_ -match "^[> ]$p1\s" } | ForEach-Object { if ($_ -match '\s(\d+)\s+(Active|Disc)') { logoff $Matches[1] } } }
   'mstsc' { cmdkey /generic:TERMSRV/localhost "/user:$env:COMPUTERNAME\$p2" "/pass:$([IO.File]::ReadAllText($p3))" | Out-Null; reg add 'HKCU\Software\Microsoft\Terminal Server Client' /v AuthenticationLevelOverride /t REG_DWORD /d 0 /f | Out-Null

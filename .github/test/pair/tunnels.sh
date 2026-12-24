@@ -1,6 +1,6 @@
 # two and three tunnels of one window at the same time, one of them Remote Desktop with a sign-in (neodesk#1294)
 # The computers' web pages say which one was reached: 8080 PAGE, 8081 OTHER
-N=40; RU=ndrdp; RP="Rd-$(head -c 9 /dev/urandom | base64 | tr -dc 'A-Za-z0-9')-a1!"; printf %s "$RP" > $T/rdp.txt; w rdp-on 'C:\t\rdp.txt' | tee -a $O/opts.txt; rm -f $T/rdp.txt
+N=40; RU=ndrdp; RP="Rd-$(head -c 9 /dev/urandom | base64 | tr -dc 'A-Za-z0-9')-a1!"; printf %s "$RP" > $T/rdp.txt; case "$(w rdp-on 'C:\t\rdp.txt' | tee -a $O/opts.txt)" in *"may sign in: True"*) rec "PASS Windows takes Remote Desktop from $RU";; *) rec "FAIL Windows takes no Remote Desktop from $RU";; esac; rm -f $T/rdp.txt
 apt-get install -y -qq --no-install-recommends freerdp3-x11 iproute2 >/dev/null 2>&1; GW=$(ip route show default | grep -oE 'via [0-9.]+' | cut -d' ' -f2)
 i=0; for m in PAGE OTHER; do mkdir -p /srv/web$i $T/web$i; echo $m > /srv/web$i/m.txt; echo $m > $T/web$i/m.txt; (cd /srv/web$i; setsid nohup python3 -m http.server $((8080+i)) --bind 127.0.0.1 >/dev/null 2>&1 &); w web $((8080+i)) "C:\\t\\web$i"; i=$((i+1)); done; cp $T/wl/burst.py /tmp/burst.py; sleep 2
 eq "$(curl -s http://127.0.0.1:8081/m.txt) $(w fetch 8081)" "OTHER OTHER" "both computers have their web pages"
