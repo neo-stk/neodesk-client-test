@@ -61,15 +61,16 @@ def main(e, c, device_id, password):
     subprocess.run(["sudo", "chpasswd"], input=f"{e.LINUX_PERSON}:{person_password}\n", text=True, check=True, stdout=subprocess.DEVNULL)
 
     opened = "Connection opened from|#[0-9]+ Connection opened"
-    refused = "No active console user logged on|nobody is signed in|requires an active desktop session"
+    # A refusal goes to the caller only. The log has the session closed from
+    # this side; one the caller leaves is "Reset by the peer".
+    refused = "Connection closed: End"
 
     # A session on the open desktop first, so a refusal later isn't the lab's
-    before = logged(e, opened)
+    before, base = logged(e, opened), logged(e, refused)
     files = caller(e, screen, "--file-transfer", device_id, password, lambda: logged(e, opened) > before, 60, 8)
     if not e.check("l: a file transfer reaches the open desktop", bool(files), files):
         return
-    base = logged(e, refused)
-    e.check("l: nothing is refused for want of a person there", base == 0, base)
+    e.check("l: and stays open", logged(e, refused) == base, logged(e, refused) - base)
 
     # Auto login goes only with Lock after session end. The app seals the
     # password it keeps; a plain value is read as one from before.
@@ -97,9 +98,17 @@ def main(e, c, device_id, password):
     report = e.viewer_session(device_id, password, "login-screen")
     e.check("l: a session shows the login screen", bool(report.get("frame")), report.get("notes", [])[-3:])
     for mode, what in (("--file-transfer", "a file transfer"), ("--terminal", "a terminal")):
-        before = logged(e, refused)
-        got = caller(e, screen, mode, device_id, password, lambda: logged(e, refused) > before, 60)
-        e.check(f"l: the computer refuses {what} while nobody is signed in", bool(got), f"{logged(e, refused) - before} refusals")
+        before, sessions = logged(e, refused), logged(e, opened)
+        def turned_away():
+            if logged(e, refused) <= before:
+                return False
+            time.sleep(2)
+            picture = e.OUT / f"login-screen{mode}.png"
+            e.sh(f"sudo import -display {screen} -window root '{picture}' && sudo chmod a+r '{picture}'")
+            return True
+        got = caller(e, screen, mode, device_id, password, turned_away, 60)
+        e.check(f"l: the computer refuses {what} while nobody is signed in", bool(got) and logged(e, opened) > sessions,
+                f"{logged(e, opened) - sessions} opened, {logged(e, refused) - before} closed by the computer")
     e.check("l: no shell was opened", not e.linux_shells(), e.linux_shells())
 
     status, answer = c.json("POST", "/api/panel/fleet/tasks", {"name": "E2E waits for a person", "type": "script", "targets": device_id, "schedule_type": "immediate",
