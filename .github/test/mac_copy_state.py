@@ -71,10 +71,11 @@ def after_update(check, info, prefix, name, daemon, agent, settle=False):
     # An update that was taken back before left a copy. The scripts of 1.6.1
     # and 1.0.1 don't know it, so the service removes what replaced it
     # A release that doesn't know the copy leaves the one of a try it took
-    # back: the next update finds it and goes on trial
+    # back. That version failed already, so it is nothing to go back to: the
+    # next update has no trial (neo-stk/neodesk-client#475)
     beside = lambda: beside_copy(name)  # noqa: E731
     kept = f".{name}.before"
-    check(f"{prefix}: beside the copy lies at most the one before it, and the trial's note", beside() in ([], [kept], [kept, ".trial"]), beside())
+    check(f"{prefix}: beside the copy lies at most the one before it, and nothing is on trial", beside() in ([], [kept]), beside())
     time.sleep(130)
     now = state()
     check(f"{prefix}: two minutes later the service and the launchd files are the same", now == before, f"{before} / {now}")
