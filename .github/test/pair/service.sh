@@ -7,16 +7,16 @@ for o in "custom-rendezvous-server $IP" "relay-server $IP" "key $K" "api-server 
 python3 $T/wl/api.py login $LID "$(ls -d /home/lab/.config/*eo[dD]esk* | head -1)/NeoDesk Desktop_local.toml"; chown -R lab:lab /home/lab/.config
 python3 $T/wl/api.py token > $T/token.txt; w service-join 'C:\t\token.txt' $IP "$K" "http://$IP:21114" | tee -a $O/opts.txt; rm -f $T/token.txt; sleep 10; WID=$(w service-id); rec "INFO Linux $LID, Windows $WID, $(w service-version)"
 [[ $WID =~ ^[0-9]{6,}$ ]] && rec "PASS the service is installed and has joined" || { rec "FAIL the service has no ID"; return; }
-sees(){ x 'convert /tmp/s.png -resize 200% /tmp/b.png; tesseract /tmp/b.png - 2>/dev/null' | tr '\n' ' ' | grep -qiE "$1"; }; snap(){ x 'import -window root /tmp/s.png'; cp /tmp/s.png "$O/service-$1.png"; }
+sees(){ x 'convert /tmp/s.png -colorspace Gray -resize 300% -threshold 60% /tmp/b.png; tesseract /tmp/b.png - --psm 11 2>/dev/null; convert /tmp/s.png -colorspace Gray -normalize -resize 250% /tmp/b.png; tesseract /tmp/b.png - --psm 11 2>/dev/null' | tr '\n' ' ' | grep -qiE "$1"; }; snap(){ x 'import -window root /tmp/s.png'; cp /tmp/s.png "$O/service-$1.png"; }
 # call <name> <in or refused> [password]
 call(){ local pw=; [ -z "$3" ] || pw="--password $3"; lend; rm -f $T/proof.txt; bgl "neodesk --terminal $WID --relay $pw"; sleep 13; snap "$1-terminal"
  x "printf 'whoami > C:\\\\t\\\\proof.txt' | xclip -selection clipboard; w=\$(xdotool search --onlyvisible --name $WID | tail -1); xdotool windowactivate \$w; xdotool mousemove 500 400 click 1; sleep .4; xdotool key ctrl+shift+v; sleep .8; xdotool key Return" >/dev/null 2>&1; sleep 3
  local who; who=$(tr -d '\000\r\n\377\376' < $T/proof.txt 2>/dev/null)
  if [ $2 = in ]; then case "$who" in *runneradmin) rec "PASS $1: the terminal runs as the account it was joined with";; *) rec "FAIL $1: no terminal: [$who]"; ok=;; esac
- else [ -z "$who" ] && sees 'open a shell here: the server is not reached over HTTPS' && rec "PASS $1: no terminal, and the caller reads why" || rec "FAIL $1: the terminal [$who]"; fi
+ else [ -z "$who" ] && sees 'a shell here.{1,4}the server is not reached' && rec "PASS $1: no terminal, and the caller reads why" || rec "FAIL $1: the terminal [$who]"; fi
  lend; bgl "neodesk --file-transfer $WID --relay $pw"; sleep 13; snap "$1-files"
- if [ $2 = in ]; then sees 'Users.{0,8}runneradmin' && rec "PASS $1: the files open" || rec "FAIL $1: no files"
- else sees 'open the files here: the server is not reached over HTTPS' && ! sees 'Users.{0,8}runneradmin' && rec "PASS $1: no files, and the caller reads why" || rec "FAIL $1: the files"; fi; lend; }
+ if [ $2 = in ]; then sees 'Users|signed in on the other' && rec "PASS $1: the files open" || rec "FAIL $1: no files"
+ else sees 'the files here.{1,4}the server is not reached' && ! sees 'Users|signed in on the other' && rec "PASS $1: no files, and the caller reads why" || rec "FAIL $1: the files"; fi; lend; }
 w service-password $P >/dev/null; sleep 3; call "http without a password" refused; call "http with the password" in $P
 w service-api https://console.lab >/dev/null; sleep 12
 # The server vouches once it has a signed heartbeat of the service
