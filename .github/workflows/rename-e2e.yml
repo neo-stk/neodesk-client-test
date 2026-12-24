@@ -1225,7 +1225,8 @@ jobs:
           New-NetFirewallRule -DisplayName pair -Direction Inbound -Action Allow | Out-Null
           # Without WSL's own Linux windows, which would share the clipboard
           Set-Content $env:USERPROFILE\.wslconfig "[wsl2]`nguiApplications=false`nmemory=6GB"
-          curl.exe -sSL --retry 3 -o u.wsl https://cloud-images.ubuntu.com/wsl/noble/current/ubuntu-noble-wsl-amd64-wsl.rootfs.tar.gz
+          curl.exe -sSfL --retry 3 -o u.wsl https://releases.ubuntu.com/24.04/ubuntu-24.04.3-wsl-amd64.wsl
+          if ((Get-FileHash u.wsl).Hash -ne 'c74833a55e525b1e99e1541509c566bb3e32bdb53bf27ea3347174364a57f47c') { throw 'the Ubuntu image is not the expected one' }
           wsl --import u C:\u u.wsl --version 2
           wsl -d u -u root -- sh -c 'printf "[boot]\nsystemd=false\n" > /etc/wsl.conf'
           wsl --terminate u
