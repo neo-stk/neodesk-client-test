@@ -50,8 +50,9 @@ main (test repo only). One part per job:
                    without a token, approved from the console
     mac            quick support from the link's disk image
     mac-session    Desktop on a Mac called from the same Mac with privacy
-                   mode and Lock after session end: the screen is locked
-                   when the session ends (mac_session.py)
+                   mode (E2E_MODE=privacy) or without it (plain) and Lock
+                   after session end: the screen is locked when the session
+                   ends (mac_session.py)
     mac-pair       the Companion's app copied to /Applications, joined
                    without a token, approved from the console
     win-update     a generic Companion of COMPANION_TAG installed with its

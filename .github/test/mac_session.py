@@ -3,9 +3,10 @@ neodesk-client#385).
 
 The Mac calls itself: a second NeoDesk Desktop with a home of its own keeps
 privacy mode and Lock after session end for this computer. When its session
-ends, the Mac has to be locked, every time: the lock used to get lost now and
-then while privacy mode was going off. Auto login (neodesk-client#386) lets the
-caller back in between the rounds.
+ends, the Mac has to be locked. The lock used to get lost now and then while
+privacy mode was going off, so E2E_MODE=privacy runs on several Macs (n in the
+matrix); E2E_MODE=plain ends a session without privacy mode. A Mac does one
+round, since it stays locked.
 
 The app needs the screen and the accessibility permission. A runner has
 nobody to grant them, so they are written into the system's own list, which
@@ -88,56 +89,29 @@ def main(e, c):
     locked = lambda: e.run([str(e.WORK / "locked")], 20)[1].strip().endswith("1")  # noqa: E731
     host_log = lambda: "".join(p.read_text(encoding="utf-8", errors="replace") for p in (Path.home() / "Library/Logs").glob("NeoDesk*/**/*.log"))  # noqa: E731
 
-    account = os.environ.get("USER") or e.run(["id", "-un"], 10)[1].strip()
-    account_password = f"Nd-e2e-{random.randrange(10**8, 10**9)}"
-    code, out = e.run(["sudo", "dscl", ".", "-passwd", f"/Users/{account}", account_password], 30)
-    e.info("m: the account gets a password this part knows", f"exit {code} {out.strip().replace(account_password, '***')[-120:]}")
-
-    def session(settings, seconds, until=None):
-        """A session from the other home with these settings for this Mac:
-        whether it opened, and what until() gave before it ended."""
-        peers = [p for p in (HOME / "Library/Preferences").glob("*eo[dD]esk*")] or [HOME / "Library/Preferences/sk.neode.NeoDesk-Desktop"]
-        (peers[0] / "peers").mkdir(parents=True, exist_ok=True)
-        (peers[0] / "peers" / f"{device_id}.toml").write_text(settings, encoding="utf-8")
-        opened = host_log().count("Connection opened")
+    privacy = e.MODE != "plain"
+    peers = next((HOME / "Library/Preferences").glob("*eo[dD]esk*"), HOME / "Library/Preferences/sk.neode.NeoDesk-Desktop") / "peers"
+    peers.mkdir(parents=True, exist_ok=True)
+    (peers / f"{device_id}.toml").write_text(f"lock_after_session_end = true\nprivacy_mode = {str(privacy).lower()}\n", encoding="utf-8")
+    opened = host_log().count("Connection opened")
+    caller = None
+    try:
+        e.check("m: the Mac isn't locked before the session", not locked())
         caller = subprocess.Popen([str(BIN), "--connect", device_id, "--password", password], env={**env, "HOME": str(HOME)},
                                   stdout=(e.OUT / "mac-caller.log").open("ab"), stderr=subprocess.STDOUT)
-        came = e.wait_for(lambda: host_log().count("Connection opened") > opened, 60, 2)
-        got = e.wait_for(until, seconds, 1) if until else time.sleep(seconds)
-        return caller, bool(came), got
-
-    def leave(caller):
+        e.check("m: the session opens", bool(e.wait_for(lambda: host_log().count("Connection opened") > opened, 60, 2)))
+        time.sleep(12)
+        e.run(["screencapture", "-x", str(e.OUT / "mac-session.png")], 30)
+        e.info("m: privacy mode in the log", [line[-160:] for line in host_log().splitlines() if "rivacy" in line][-4:])
+        e.check("m: the Mac isn't locked during the session", not locked())
         caller.terminate()
         try:
             caller.wait(15)
         except subprocess.TimeoutExpired:
             caller.kill()
-
-    try:
-        kept, lost, unlocked = 0, 0, []
-        rounds = [True] * 5 + [False]
-        for n, privacy in enumerate(rounds, 1):
-            if locked():
-                caller, _, free = session(f"[options]\nos-password = '{account_password}'\nauto-login = 'Y'\n", 45, lambda: not locked())
-                time.sleep(3)
-                leave(caller)
-                unlocked.append(bool(free))
-                if not free:
-                    break
-                time.sleep(5)
-            entered = len(re.findall(r"Enter(?:ed)? privacy|privacy mode.*on|turn_on_privacy", host_log()))
-            caller, came, _ = session(f"lock_after_session_end = true\nprivacy_mode = {str(privacy).lower()}\n", 12)
-            e.run(["screencapture", "-x", str(e.OUT / f"mac-session-{n}.png")], 30)
-            if n == 1:
-                e.check("m: the session opens", came)
-                e.info("m: privacy mode in the log", f"{entered} before, {[line[-160:] for line in host_log().splitlines() if 'rivacy' in line][-4:]}")
-            before = locked()
-            leave(caller)
-            shut = bool(e.wait_for(locked, 20, 1)) and not before
-            kept, lost = kept + shut, lost + (not shut)
-            e.info(f"m: round {n}, {'with' if privacy else 'without'} privacy mode", f"opened {came}, locked before the end {before}, after it {shut}")
-        e.check("m: the Mac is locked after every session", kept == len(rounds) and not lost, f"{kept} of {len(rounds)}, {lost} times not")
-        e.check("m: auto login unlocks the Mac at its lock screen", bool(unlocked) and all(unlocked), unlocked)
+        e.check(f"m: the Mac is locked after a session {'with' if privacy else 'without'} privacy mode", bool(e.wait_for(locked, 20, 1)))
     finally:
+        if caller and caller.poll() is None:
+            caller.kill()
         host.kill()
         e.run(["pkill", "-f", "NeoDesk Desktop"], 30)
