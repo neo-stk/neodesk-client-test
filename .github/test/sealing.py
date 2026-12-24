@@ -141,6 +141,28 @@ def session(e, device_id, password, label):
     e.check(f"z: {label}: a session shows the computer's screen", bool(report.get("frame")), report.get("notes", [])[-3:])
 
 
+def service_lines(e):
+    """What the Linux service and the app's process say about restarts and waiting records."""
+    out = e.sh("sudo sh -c 'cat /root/.local/share/logs/*/service/*.log /home/*/.local/share/logs/*/server/*.log' | tr -d '\\000' "
+               "| grep -E 'restart server|restart of the server|restarts now|records wait|audit records are delivered' | sort | cut -c1-19,33-230")[1]
+    return out.strip().splitlines()[-14:]
+
+
+def given_up(e, device_id, password):
+    """E2E_MODE=late: the server can't take records for longer than the
+    service puts its restart off (neodesk#1307): it restarts the process and
+    says how many records are lost."""
+    with e.section("z: records the server takes too late"):
+        Proxy.withhold = True
+        began = time.time()
+        time.sleep(75)
+        session(e, device_id, password, "sealing-late")
+        said = e.wait_for(lambda: [line for line in service_lines(e) if "restarts now" in line], 780, 15)
+        e.check("z: the service restarts the process after its longest wait and says what is lost", bool(said), f"{time.time() - began:.0f} s, {said or service_lines(e)}")
+        Proxy.withhold = False
+        e.check("z: the computer is online afterwards", bool(e.wait_for(lambda: e.online(device_id), 120, 3)))
+
+
 def main(e, c, device_id, set_option, set_password):
     """The app is installed, has the server and is approved."""
     start()
@@ -212,6 +234,11 @@ def main(e, c, device_id, set_option, set_password):
             e.check("z: they carry the time they happened, not the time they came", all(str(r["at"]) < str(r["received"]) for r in rows), rows[:3])
         back = [n for n in since(released, ["/api/heartbeat"]) if n["format"] == want]
         e.check(f"z: heartbeats are sealed in format {want} again", bool(back), shape(since(released, ["/api/heartbeat"])))
+
+    if not e.WINDOWS:
+        e.info("z: the service on its restarts", service_lines(e))
+    if e.MODE == "late":
+        given_up(e, device_id, password)
 
     with e.section("z: a device password from the console"):
         status, answer = c.json("PUT", f"/api/devices/{device_id}/password", {"generate": True})
