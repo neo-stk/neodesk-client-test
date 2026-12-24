@@ -679,14 +679,28 @@ jobs:
           set -euo pipefail
           arch=aarch64; if [ "$(uname -m)" = x86_64 ]; then arch=x86_64; fi
           tag="$(gh api "repos/$SRC/releases?per_page=100" --jq '[.[] | select((.draft or .prerelease | not) and (.tag_name | startswith("desktop-v")))][0].tag_name')"
+          # A run's dmg into a folder. While the run goes on it is only in the
+          # build's own artifact, under a name without the whole version
+          dmg_of() {
+            gh run download "$1" -R "$SRC" -p 'neodesk-desktop-*' -D "raw/$2/$1" || gh run download "$1" -R "$SRC" -n "neodesk-unsigned-macos-$arch" -D "raw/$2/$1"
+            mkdir -p "$2"
+            find "raw/$2/$1" -name "neodesk-*$arch.dmg" | while read -r file; do
+              name="$(basename "$file")"
+              case "$name" in *-macos-*) ;; *)
+                mount="$(mktemp -d)"; hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$file" >/dev/null
+                name="neodesk-$(/usr/libexec/PlistBuddy -c 'Print :NDVersion' "$mount"/*.app/Contents/Info.plist)-macos-$arch.dmg"
+                hdiutil detach "$mount" -force >/dev/null ;;
+              esac
+              cp "$file" "$2/$name"
+            done
+          }
           old="${{ inputs.mac_old_run }}"
           case "$old" in desktop-v*) tag="$old" old="" ;; esac
           if [ -n "$old" ]; then
-            gh run download "$old" -R "$SRC" -p 'neodesk-desktop-*' -D old-run
-            mkdir old; find old-run -name "neodesk-*-macos-$arch.dmg" -exec cp {} old/ \;
+            dmg_of "$old" old
           else gh release download "$tag" -R "$SRC" -p "neodesk-*-macos-$arch.dmg" -D old; fi
-          for run in ${{ inputs.desktop_run_next }}; do gh run download "$run" -R "$SRC" -p 'neodesk-desktop-*' -D "runs/$run"; done
-          mkdir new; find runs -name "neodesk-*-macos-$arch.dmg" -exec cp {} new/ \;
+          # One run per kind of Mac: the other one's has no dmg for this Mac
+          for run in ${{ inputs.desktop_run_next }}; do dmg_of "$run" new || true; done
           ls old new
           dmg="$(ls new/*.dmg)"; version="${dmg#new/neodesk-}"
           printf 'OLD_DMG=%s\nNEW_DMG=%s\nNEW_VERSION=%s\n' "$PWD/$(ls old/*.dmg)" "$PWD/$dmg" "${version%-macos-*}" >> "$GITHUB_ENV"

@@ -88,6 +88,14 @@ def programs(app):
     return {str(p.relative_to(app)): hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
 
 
+def version_in(dmg):
+    return re.sub(r"-macos-.*", "", dmg.name.removeprefix("neodesk-"))
+
+
+def base_of(dmg):
+    return version_in(dmg).split("-")[0]
+
+
 def take_app(dmg, to):
     mount = Path(tempfile.mkdtemp())
     code, out = sh("hdiutil", "attach", "-nobrowse", "-readonly", "-mountpoint", mount, dmg)
@@ -158,15 +166,15 @@ def trust_stand_in(key, app=APP, sign_as=()):
             sys.exit(f"codesign {part}: {out}")
 
 
-def next_version():
-    """The old build once more as a higher version: only its Info.plist and
-    its signatures differ. What it says about itself (--version) stays."""
+def next_version(source):
+    """The build `source` as a version above the old one: only its Info.plist
+    and its signatures change. What it says about itself (--version) stays."""
     global NEW_DMG, NEW_VERSION
     NEW_VERSION = re.sub(r"^(\d+\.\d+\.)(\d+).*", lambda m: f"{m[1]}{int(m[2]) + 1}", OLD_DMG.name.removeprefix("neodesk-"))
     folder = WORK / "next"
     app = folder / f"{NAME}.app"
     folder.mkdir()
-    take_app(OLD_DMG, app)
+    take_app(source, app)
     info_plist = app / "Contents/Info.plist"
     values = plistlib.loads(info_plist.read_bytes())
     values.update(NDVersion=NEW_VERSION, CFBundleShortVersionString=NEW_VERSION)
@@ -175,7 +183,7 @@ def next_version():
     (WORK / "next-dmg").mkdir()
     NEW_DMG = WORK / "next-dmg" / f"neodesk-{NEW_VERSION}-macos-{os.uname().machine.replace('arm64', 'aarch64')}.dmg"
     code, out = sh("hdiutil", "create", "-volname", NAME, "-srcfolder", folder, "-format", "UDZO", NEW_DMG, timeout=400)
-    check(f"the old build becomes {NEW_VERSION}", code == 0, out[-300:])
+    check(f"{source.name} becomes {NEW_VERSION}", code == 0, out[-300:])
 
 
 def stand_in(key):
@@ -319,9 +327,12 @@ def by_itself(new, identity):
 OUT.mkdir(parents=True, exist_ok=True)
 key = WORK / "key"
 AGAIN = KIND in ("trial", "lost") and OLD_DMG.name == NEW_DMG.name
-if AGAIN:
-    next_version()
-check("the build is above the release", NEW_VERSION.split("-")[0] != re.search(r"\d+\.\d+\.\d+", OLD_DMG.name).group(0), f"{OLD_DMG.name} / {NEW_VERSION}")
+REPORTS = version_in(NEW_DMG)
+# A build of the released version's number is a -dev below it, which the
+# release doesn't take. The script of KIND=password asks for no version
+if AGAIN or KIND == "silent" and base_of(NEW_DMG) == base_of(OLD_DMG):
+    next_version(NEW_DMG)
+check("the build is above the release", KIND == "password" or base_of(NEW_DMG) != base_of(OLD_DMG), f"{OLD_DMG.name} / {NEW_VERSION}")
 new_app = WORK / f"{NAME}.app"
 take_app(NEW_DMG, new_app)
 new, SERVER = programs(new_app), None
@@ -361,8 +372,7 @@ try:
         check("a lost trial: the app keeps its ID", device_id() == identity)
     elif done:
         time.sleep(20)
-        reports = re.sub(r"-macos-.*", "", OLD_DMG.name.removeprefix("neodesk-")) if AGAIN else NEW_VERSION
-        check(f"the app reports {reports}", cli("--version") == reports, cli("--version"))
+        check(f"the app reports {REPORTS}", cli("--version") == REPORTS, cli("--version"))
         check("the app keeps its ID", device_id() == identity)
         check("a setting is kept", cli("--option", "updater-test-marker") == "kept")
         check("no update image stays mounted", not images(), images())
