@@ -64,6 +64,9 @@ def pixels(e, path, crop):
 
 def main(e, c, device_id, password):
     e.sh("command -v xdotool || sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq xdotool")
+    # The whiteboard needs a library the package doesn't ask for
+    e.info("w: libxkbcommon-x11-0 came with the package", e.sh("dpkg -s libxkbcommon-x11-0")[0] == 0)
+    e.sh("sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq libxkbcommon-x11-0")
     folder = prepare_caller(e, SCREEN)
 
     def keep(settings):
