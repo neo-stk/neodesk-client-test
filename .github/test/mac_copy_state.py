@@ -86,6 +86,24 @@ def after_update(check, info, prefix, name, daemon, agent, settle=False):
         check(f"{prefix}: the service removes the copy before it within 15 minutes", not beside() and state() == before, beside())
 
 
+def beside_copy(name):
+    return sorted(f for f in sh("sudo", "ls", "-A", copy_folder(name))[1].split("\n")[:-1] if f != f"{name}.app")
+
+
+def trial_ends(check, info, prefix, name):
+    """An update over an existing copy: on trial with the one before kept,
+    and through after five minutes. A build from before #462 has no trial."""
+    began, until = beside_copy(name), time.monotonic() + 480
+    if not began:
+        info(f"{prefix}: no trial")
+        return
+    check(f"{prefix}: the new version is on trial and the one before is kept", began == [f".{name}.before", ".trial"], began)
+    while beside_copy(name) and time.monotonic() < until:
+        time.sleep(10)
+    check(f"{prefix}: the trial ends well", not beside_copy(name), beside_copy(name))
+    time.sleep(20)
+
+
 def on_trial(check, info, prefix, name, daemon, old_service, log, waited=lambda: None):
     """An update over an existing copy: the new version is on trial for five
     minutes. Until then the one before stays, and so does the program that

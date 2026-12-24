@@ -126,6 +126,9 @@ class HoldBack:
 
     def __init__(self):
         self.stop, self.seen = WORK / "stop", WORK / "seen"
+        # Left by the one before: it would end at once and count for this one
+        for file in (self.stop, self.seen):
+            sh("sudo", "rm", "-f", file)
         self.process = subprocess.Popen(["sudo", "bash", str(HERE / "macos-hold-back-update.sh"), str(APP), str(self.stop), str(self.seen)])
 
     def end(self):
@@ -299,11 +302,13 @@ def by_itself(new, identity):
     ended = holder.end()
     check(f"{what}: the update failed", code != 0 and ended, f"exit {code}, new apps ended {ended} {log.read_text(errors='replace')[-300:]}")
     old_runs_on(what, new, identity)
+    check(f"{what}: nothing stays on trial", not state.beside_copy(NAME), state.beside_copy(NAME))
     state.after_update(check, info, what, NAME, DAEMON, AGENT)
 
     what, log = "the new build's own update", OUT / "own-update.log"
     code = with_password([program, "--update"], log).wait(420)
     check(f"{what}: it ends without an error", code == 0, f"{code} {log.read_text(errors='replace')[-400:]}")
+    state.trial_ends(check, info, what, NAME)
     old_runs_on(what, new, identity)
     state.after_update(check, info, what, NAME, DAEMON, AGENT)
     restarted = sh("sudo", "launchctl", "kickstart", "-k", LABEL)[0] == 0
