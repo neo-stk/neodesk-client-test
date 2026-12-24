@@ -92,9 +92,10 @@ def ordinary_session(e, device_id, password, env, host_log):
         e.run(["screencapture", "-x", str(e.OUT / "mac-files.png")], 30)
         at = re.search(r"(-?\d+)[ ,]+(-?\d+)[ ,]+(\d+)[ x,]+(\d+)\D*$", place or "")
         if e.check("m: the file window opens", bool(at), place):
-            x, y = int(at[1]), int(at[2])
-            # The first row of the other computer's folder, then Receive
-            for dx, dy in ((680, 266), (555, 204)):
+            x, y, width = int(at[1]), int(at[2]), int(at[3])
+            # The first row of the other computer's folder, then Receive, whose
+            # place depends on the width: 451 of 1024 and 555 of 1300
+            for dx, dy in ((width * 680 // 1300, 266), (451 + (width - 1024) * 104 // 276, 204)):
                 e.run([str(e.WORK / "click"), str(x + dx), str(y + dy)], 20)
                 time.sleep(1)
             e.wait_for(lambda: tree(HOME / "!in") == tree(source), 40, 2)
