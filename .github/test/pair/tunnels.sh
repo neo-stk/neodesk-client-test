@@ -20,7 +20,7 @@ changed(){ (rm -f /tmp/first; $2 18080 >/tmp/first 2>/dev/null) & sleep 7; $3 $P
  $5 $P2; eq "$($2 18080 30)" PAGE "$1: a new window with the new password opens the tunnel"; $4 $P >/dev/null; sleep 3; }
 lfresh(){ lend; bgl "neodesk --port-forward $WID --password $1"; sleep 10; }; wfresh(){ wend; wbg start2 port-forward $LID $1; sleep 12; }
 lget_(){ curl -s -m ${2:-60} http://127.0.0.1:$1/m.txt; }; lanswer(){ x "w=\$(xdotool search --onlyvisible --name $WID | tail -1); xdotool windowactivate \$w; sleep .5; xdotool type --delay 40 $1; xdotool key Return"; }; lset(){ nd --password $1; }
-wget2(){ (cd $T; timeout 70 curl.exe -s -m ${2:-60} http://127.0.0.1:$1/m.txt </dev/null | tr -d '\r'); }; wanswer(){ rec "INFO $(w answer $LID $1)"; }; wset(){ w nd password $1; }
+wget2(){ (cd $T; timeout 70 curl.exe -s -m ${2:-60} http://127.0.0.1:$1/m.txt </dev/null | tr -d '\r'); }; wanswer(){ local t; t=$(w field $LID | tail -1); rec "INFO $(ui -Action text -Title "$t" -Text "$1" | tail -1 | tr '\t' ' ')"; sleep 1; w shot 'C:\t\out\tunnels-typed-windows.png'; ui -Action keys -Title "$t" -Text '{ENTER}' >/dev/null; }; wset(){ w nd password $1; }
 w receiver-end
 # Linux calls, Windows is the computer
 ltun(){ lend; d=$(ls -d /home/lab/.config/*eo[dD]esk* | head -1); mkdir -p "$d/peers"; printf "port_forwards = [$1]\n[info]\nplatform = 'Windows'\n" > "$d/peers/$WID.toml"; chown -R lab:lab "$d"
