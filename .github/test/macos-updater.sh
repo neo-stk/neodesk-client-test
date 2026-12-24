@@ -126,18 +126,21 @@ save_logs off
 # Beta, on, with an app that doesn't come up after the swap: the update
 # puts the dev build back (macos-hold-back-update.sh).
 images() { hdiutil info | grep -E '/tmp/\.(rustdesk|neodesk)'; }
-FAILED_UPDATE=/var/root/.rustdeskupdate_failed
+# The app's note about a failed update, with the update's log. Up to 1.6.1
+# both apps shared one file, newer ones have one each.
+FAILED_UPDATE="/var/root/.sk.neode.neodesk_service.update-failed /var/root/.rustdeskupdate_failed"
+failed_update() { sudo sh -c "cat $FAILED_UPDATE 2>/dev/null; ls $FAILED_UPDATE 2>/dev/null | grep -q ."; }
 ID_BEFORE="$(sudo -H "$BIN" --get-id 2>/dev/null | tail -n1)"
 hold="$(mktemp -d)"
 sudo bash "$HERE/macos-hold-back-update.sh" "$APP" "$hold/stop" "$hold/seen" &
 set_opt allow-auto-update Y
 restart_service
-for _ in $(seq 1 84); do sudo test -e "$FAILED_UPDATE" && break; sleep 5; done
-rollback_log() { sudo sh -c 'cat /tmp/.rustdeskupdate-root-*/rustdesk_root_update.log' 2>/dev/null; }
+for _ in $(seq 1 84); do failed_update >/dev/null && break; sleep 5; done
+rollback_log() { failed_update; sudo sh -c 'cat /tmp/.rustdeskupdate-root-*/rustdesk_root_update.log' 2>/dev/null; }
 for _ in $(seq 1 36); do rollback_log | grep -q 'Rollback daemon and agents' && break; sleep 5; done
 info "rollback log" "$(rollback_log | tail -n 6 | tr '\n' ' ')"
-check "an app that doesn't come up after the swap makes the update fail" sh -c "sudo test -e '$FAILED_UPDATE' && test -s '$hold/seen'"
-check "the rollback found the old service and agent healthy" sh -c "sudo sh -c 'cat /tmp/.rustdeskupdate-root-*/rustdesk_root_update.log' | grep -q 'verified healthy'"
+check "an app that doesn't come up after the swap makes the update fail" test -n "$(failed_update)" -a -s "$hold/seen"
+check "the rollback found the old service and agent healthy" test -n "$(rollback_log | grep 'verified healthy')"
 touch "$hold/stop"
 check "the rollback brings the dev build back" test "$(bundle_build)" = "$START"
 check "the rolled back app has the same ID" test "$(sudo -H "$BIN" --get-id 2>/dev/null | tail -n1)" = "$ID_BEFORE"
@@ -145,7 +148,7 @@ check "the rollback leaves no backup or failed app" sh -c "! ls -d '$APP'.* 2>/d
 check "the rollback leaves no image mounted" test -z "$(images)"
 save_logs rollback
 # A failed update waits 30 minutes: as if they had passed
-sudo rm -f "$FAILED_UPDATE"
+sudo rm -f $FAILED_UPDATE
 
 # Beta, on: the service installs the newest release by itself.
 set_opt allow-auto-update Y
