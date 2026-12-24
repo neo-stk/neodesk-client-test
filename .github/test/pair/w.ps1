@@ -33,7 +33,9 @@ switch ($a) {
     Set-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System DisableCAD 1 -Type DWord }
   'lock' { rundll32.exe user32.dll,LockWorkStation }
   'locked' { $me = (Get-Process -Id $PID).SessionId; if (Get-Process LogonUI -ErrorAction SilentlyContinue | Where-Object SessionId -eq $me) { 'yes' } else { 'no' } }
-  'account-password' { Set-LocalUser -Name $env:USERNAME -Password (ConvertTo-SecureString ([IO.File]::ReadAllText($p1)) -AsPlainText -Force) }
+  'account-password' { Set-LocalUser -Name $env:USERNAME -Password (ConvertTo-SecureString ([IO.File]::ReadAllText($p1)) -AsPlainText -Force)
+    Add-Type -AssemblyName System.DirectoryServices.AccountManagement
+    "the account takes it: $((New-Object DirectoryServices.AccountManagement.PrincipalContext 'Machine').ValidateCredentials($env:USERNAME, [IO.File]::ReadAllText($p1)))" }
   'hold' { $f = [IO.File]::Open($p1, 'Open', 'ReadWrite', 'None'); Start-Sleep ([int]$p2); $f.Close() }
   'receiver-clear' { [IO.File]::WriteAllText('C:\t\clear.txt', 'x'); Start-Sleep 1 }
   'privacy' { # the program that covers the screen and its visible windows, found by name: they lie in a layer EnumWindows leaves out, and hide from screenshots

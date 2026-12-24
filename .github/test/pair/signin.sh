@@ -12,19 +12,22 @@ case "$state" in shown*) rec "FAIL the privacy window stays after the session: $
 w opt enable-privacy-mode ''; saved ""
 # auto login goes only with Lock after session end, which leaves Windows locked
 if [ "$LINUX_IS" = new ] && [ "$WINDOWS_IS" = new ]; then
- PW="Nd-$(head -c 9 /dev/urandom | base64 | tr -dc 'A-Za-z0-9')-a1!"; printf %s "$PW" > $T/pw.txt; w account-password 'C:\t\pw.txt'; rm -f $T/pw.txt
- saved "lock_after_session_end = true
+ # keep <password>: the account's, and the one the caller saved
+ keep(){ PW=$1; printf %s "$PW" > $T/pw.txt; rec "INFO account password: $(w account-password 'C:\t\pw.txt')"; rm -f $T/pw.txt; saved "lock_after_session_end = true
 [options]
 os-password = '$PW'
-auto-login = 'Y'"
+auto-login = 'Y'"; }
+ # unlock <what>: a session at the lock screen, with a picture each second at first
+ unlock(){ bgl "neodesk --connect $WID --password $P"; for n in $(seq 12); do sleep 1; x 'import -window root /tmp/s.png'; cp /tmp/s.png "$O/auto-login-$2-$(printf %02d $n).png"; done
+  for _ in $(seq 15); do locked || break; sleep 2; done; locked && rec "FAIL auto login unlocks Windows, $1: still locked" || rec "PASS auto login unlocks Windows, $1"; lend; for _ in $(seq 15); do locked && break; sleep 1; done; }
+ R=$(head -c 12 /dev/urandom | base64 | tr -dc 'a-z0-9'); keep "Nd-$R-a1!"
  w lock-like-windows-11; w receiver-clear; before=$(cat $T/typed.txt 2>/dev/null)
  bgl "neodesk --connect $WID --password $P"; sleep 15; win_in "auto login, open desktop"; sleep 6
  eq "$(cat $T/typed.txt)" "$before" "auto login types nothing into an open desktop"; lend
  grep -rqaF "Auto login skipped, the device is at an open desktop" /home/lab/.local/share/logs && rec "PASS the caller had a password to type and left it" || rec "FAIL the caller doesn't say that it left the password out"
  for _ in $(seq 15); do locked && break; sleep 1; done; locked && rec "PASS Windows is locked when the session ends" || { rec "FAIL Windows isn't locked when the session ends"; w lock; sleep 5; }
- bgl "neodesk --connect $WID --password $P"; for _ in $(seq 25); do sleep 2; locked || break; done; shot auto-login
- locked && rec "FAIL auto login: Windows is still locked" || rec "PASS auto login unlocks Windows"; lend
+ unlock "a password with signs" signs
  grep -rlaF "$PW" /home/lab/.local/share/logs 2>/dev/null | grep -q . && rec "FAIL the caller's log holds the password" || rec "PASS the caller's log doesn't hold the password"
  grep -rlaF "$PW" "/mnt/c/ProgramData/NeoDesk Desktop" 2>/dev/null | grep -q . && rec "FAIL a log on Windows holds the password" || rec "PASS no log on Windows holds the password"
- saved ""
+ keep "ndlab${R}a1B"; unlock "a password of letters and digits" letters; saved ""
 fi

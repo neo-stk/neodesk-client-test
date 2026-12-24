@@ -123,7 +123,13 @@ def main(e, c, device_id, password):
     # Auto login
     active = lambda: re.search(rf"Name={e.LINUX_PERSON} .*Active=yes|Active=yes .*Name={e.LINUX_PERSON} ", e.desktop_session("sessions")[1])  # noqa: E731
     e.check("l: the person isn't signed in before", not active())
-    signed_in = caller(e, screen, "--connect", device_id, password, active, 90, 5)
+    began = time.time()
+    def signed_in_yet():
+        name = e.OUT / f"auto-login-{int(time.time() - began):02d}.png"
+        if time.time() - began < 16:
+            e.sh(f"sudo import -display {screen} -window root '{name}' && sudo chmod a+r '{name}'")
+        return active()
+    signed_in = caller(e, screen, "--connect", device_id, password, signed_in_yet, 90, 5)
     e.check("l: auto login signs the person in at the login screen", bool(signed_in), e.desktop_session("sessions")[1][-400:])
     done = e.wait_for(lambda: (lambda r: r if r.get("status") in DONE else None)(task_state(c, device_id, task_id)), 240, 3) or task_state(c, device_id, task_id)
     e.check("l: the task runs once somebody is signed in", "somebody-is-in" in json.dumps(done), json.dumps(done)[:300])
