@@ -19,7 +19,7 @@ on:
         description: "updater, Windows: a run of the Desktop release workflow with a newer build than desktop_run, the update the app takes (empty: the newest published release). mac-release-update: the runs, one per kind of Mac, whose version is above the newest published release"
         default: ""
       mac_old_run:
-        description: "mac-release-update: a run of the Desktop release workflow whose service runs from a copy, to update from instead of the newest published release (kinds trial and lost; the same run as in desktop_run_next: that build, repacked as the next version)"
+        description: "mac-release-update: what to update from instead of the newest published release: a release (desktop-v1.6.1), or a run of the Desktop release workflow whose service runs from a copy (kinds trial and lost; the same run as desktop_run_next: that build, repacked as the next version)"
         default: ""
       mac_matrix:
         description: "mac-release-update: the Macs and kinds to run, as a JSON list"
@@ -679,8 +679,10 @@ jobs:
           set -euo pipefail
           arch=aarch64; if [ "$(uname -m)" = x86_64 ]; then arch=x86_64; fi
           tag="$(gh api "repos/$SRC/releases?per_page=100" --jq '[.[] | select((.draft or .prerelease | not) and (.tag_name | startswith("desktop-v")))][0].tag_name')"
-          if [ -n "${{ inputs.mac_old_run }}" ]; then
-            gh run download "${{ inputs.mac_old_run }}" -R "$SRC" -p 'neodesk-desktop-*' -D old-run
+          old="${{ inputs.mac_old_run }}"
+          case "$old" in desktop-v*) tag="$old" old="" ;; esac
+          if [ -n "$old" ]; then
+            gh run download "$old" -R "$SRC" -p 'neodesk-desktop-*' -D old-run
             mkdir old; find old-run -name "neodesk-*-macos-$arch.dmg" -exec cp {} old/ \;
           else gh release download "$tag" -R "$SRC" -p "neodesk-*-macos-$arch.dmg" -D old; fi
           for run in ${{ inputs.desktop_run_next }}; do gh run download "$run" -R "$SRC" -p 'neodesk-desktop-*' -D "runs/$run"; done
