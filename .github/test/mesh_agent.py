@@ -233,13 +233,17 @@ def main():
     agent.write_bytes(Path(os.environ["AGENT"]).read_bytes())
     (WORK / "meshagent.msh").write_bytes(settings)
     record("INFO", "agent", f"MeshAgent 1.2.6 {hashlib.sha256(agent.read_bytes()).hexdigest()[:16]}")
-    installed = subprocess.run([str(agent), "-fullinstall"], cwd=WORK, capture_output=True, text=True, timeout=120)
+    # copy-msh: the settings file beside the program goes with it
+    installed = subprocess.run(f'"{agent}" -fullinstall --copy-msh="1"', cwd=WORK, capture_output=True, text=True, timeout=120)
     record("INFO", "agent install", f"exit {installed.returncode} {installed.stdout[-200:]} {installed.stderr[-200:]}")
     services = subprocess.run(["powershell", "-NoProfile", "-Command", "Get-Service 'Mesh Agent' | ForEach-Object { \"$($_.Name) $($_.Status)\" }"], capture_output=True, text=True).stdout.strip()
     check("the agent runs as its service", services.endswith("Running"), services)
 
     pending = wait_for(lambda: console.json("GET", "/api/enrollment/pending")[1], 60)
     if not check("the agent asks to join", pending, pending):
+        about = subprocess.run(["powershell", "-NoProfile", "-Command", "Get-ChildItem 'C:\\Program Files\\Mesh Agent' | Select-Object Name,Length | Out-String; "
+                                "Get-Process MeshAgent | ForEach-Object { Get-NetTCPConnection -OwningProcess $_.Id -ErrorAction SilentlyContinue } | Out-String"], capture_output=True, text=True).stdout
+        record("INFO", "the agent's folder and connections", " | ".join(about.split("\n")))
         return
     device = pending[0]["device_id"]
     check("the admin approves it", console.call("POST", f"/api/enrollment/approve/{device}", {})[0] == 200)
