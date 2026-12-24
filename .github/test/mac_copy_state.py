@@ -70,8 +70,11 @@ def after_update(check, info, prefix, name, daemon, agent, settle=False):
     check(f"{prefix}: only root can change the copy", not others.strip(), others[-300:])
     # An update that was taken back before left a copy. The scripts of 1.6.1
     # and 1.0.1 don't know it, so the service removes what replaced it
-    beside = lambda: [f for f in sh("sudo", "ls", "-A", copy_folder(name))[1].split("\n")[:-1] if f != f"{name}.app"]  # noqa: E731
-    check(f"{prefix}: beside the copy lies at most the one before it", beside() in ([], [f".{name}.before"]), beside())
+    # A release that doesn't know the copy leaves the one of a try it took
+    # back: the next update finds it and goes on trial
+    beside = lambda: beside_copy(name)  # noqa: E731
+    kept = f".{name}.before"
+    check(f"{prefix}: beside the copy lies at most the one before it, and the trial's note", beside() in ([], [kept], [kept, ".trial"]), beside())
     time.sleep(130)
     now = state()
     check(f"{prefix}: two minutes later the service and the launchd files are the same", now == before, f"{before} / {now}")
