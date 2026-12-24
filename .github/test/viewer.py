@@ -95,6 +95,8 @@ SWITCH = os.environ.get("VIEWER_SWITCH_SESSION", "")
 # session open for up to VIEWER_HOLD_SECONDS, watching whether the device
 # ends it (result "ended_by_device", "after_end").
 HOLD = os.environ.get("VIEWER_HOLD_FILE", "")
+# VIEWER_TYPE: once there is a picture, click into its middle and type this
+TYPE = os.environ.get("VIEWER_TYPE", "")
 HOLD_SECONDS = int(os.environ.get("VIEWER_HOLD_SECONDS", "120"))
 
 
@@ -223,6 +225,13 @@ with sync_playwright() as p:
         if result["frame"]:
             time.sleep(5)
             shot(page, "6-later")
+        if result["frame"] and TYPE:
+            box = page.locator("canvas, video").first.bounding_box()
+            page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+            time.sleep(1)
+            page.keyboard.type(TYPE, delay=60)
+            time.sleep(3)
+            shot(page, "7-typed")
         if result["frame"] and SWITCH:
             switch_session(page)
         if HOLD and result["connected"]:

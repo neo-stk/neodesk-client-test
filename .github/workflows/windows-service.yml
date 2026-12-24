@@ -1,0 +1,99 @@
+# The Windows installer, its service and the app's windows, with the Windows
+# build of a run of neodesk-desktop-release.yml in the source repository
+# (artifacts only, no release). By hand, before a release and after changes
+# to the installer, the service or the runner. No secrets.
+#
+# install   installs, the service, what an antivirus takes away, settings and
+#           firewall choice, an MSI, an account without rights (15 minutes)
+# updates   updates of the released app in every state of its service, cut off
+#           and with a library in use (15 minutes)
+# hanging   an update that never ends and is given up (15 minutes)
+# window    the main window, a session with a picture, a second window and a
+#           link (4 minutes)
+name: Windows service and windows
+on:
+  workflow_dispatch:
+    inputs:
+      desktop_run:
+        description: "Run of neodesk-desktop-release.yml in the source repository, with the Windows x64 build"
+        required: true
+      old_desktop:
+        description: "Released NeoDesk Desktop to update from"
+        default: desktop-v1.7.0
+      parts:
+        description: "Parts of the service test, as a list ([] for none)"
+        default: '["install", "updates", "hanging"]'
+      window:
+        description: "Test the app's windows"
+        type: boolean
+        default: true
+permissions:
+  contents: read
+  actions: read
+env:
+  GH_TOKEN: ${{ github.token }}
+  SRC: neo-stk/neodesk-client
+jobs:
+  service:
+    if: inputs.parts != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(inputs.parts) }}
+    name: ${{ matrix.part }}
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: .github/test
+      - name: Fetch the released app and the build
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release download "${{ inputs.old_desktop }}" -R "$SRC" -D old -p "neodesk-*-windows-x86_64.exe"
+          gh run download "${{ inputs.desktop_run }}" -R "$SRC" -n neodesk-windows-installers-x86_64 -D new
+          echo "OLD=$(cygpath -w "$(ls "$PWD"/old/*.exe | head -1)")" >> "$GITHUB_ENV"
+          echo "NEW=$(cygpath -w "$(ls "$PWD"/new/neodesk-*x86_64.exe | head -1)")" >> "$GITHUB_ENV"
+          echo "NEW_MSI=$(cygpath -w "$(ls "$PWD"/new/neodesk-*x86_64.msi | head -1)")" >> "$GITHUB_ENV"
+      - name: Installs, updates and the service
+        shell: pwsh
+        env:
+          OUT: ${{ github.workspace }}\out
+          PART: ${{ matrix.part }}
+        run: ./.github/test/windows-service.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: service-${{ matrix.part }}
+          path: out
+
+  window:
+    if: inputs.window
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: .github/test
+      - name: Fetch the build and the other device
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh run download "${{ inputs.desktop_run }}" -R "$SRC" -n neodesk-windows-installers-x86_64 -D new
+          gh release download 1.4.2 -R rustdesk/rustdesk -p 'rustdesk-1.4.2-x86_64.exe' -D rd
+          gh release download 1.1.14 -R rustdesk/rustdesk-server -p '*windows-x86_64*' -D sz
+          7z x -y -oserver sz/*.zip >/dev/null
+          echo "NEW=$(cygpath -w "$(ls "$PWD"/new/neodesk-*x86_64.exe | head -1)")" >> "$GITHUB_ENV"
+          echo "RUSTDESK=$(cygpath -w "$(ls "$PWD"/rd/*.exe)")" >> "$GITHUB_ENV"
+          echo "SERVER=$(cygpath -w "$PWD/server")" >> "$GITHUB_ENV"
+      - name: Main window, session, second window and link
+        shell: powershell
+        env:
+          OUT: ${{ github.workspace }}\out
+        run: ./.github/test/windows-session-window.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: window
+          path: out
