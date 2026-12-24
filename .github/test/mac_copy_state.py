@@ -92,16 +92,17 @@ def beside_copy(name):
 
 def trial_ends(check, info, prefix, name):
     """An update over an existing copy: on trial with the one before kept,
-    and through after five minutes. A build from before #462 has no trial."""
-    began, until = beside_copy(name), time.monotonic() + 480
+    and through after five minutes. The one before goes 15 minutes after the
+    service started. A build from before #462 has no trial."""
+    began, start = beside_copy(name), time.monotonic()
     if not began:
         info(f"{prefix}: no trial")
         return
     check(f"{prefix}: the new version is on trial and the one before is kept", began == [f".{name}.before", ".trial"], began)
-    while beside_copy(name) and time.monotonic() < until:
-        time.sleep(10)
-    check(f"{prefix}: the trial ends well", not beside_copy(name), beside_copy(name))
-    time.sleep(20)
+    for what, gone, seconds in (("the trial ends well", ".trial", 480), ("the one before goes after it", f".{name}.before", 1000)):
+        while gone in beside_copy(name) and time.monotonic() < start + seconds:
+            time.sleep(10)
+        check(f"{prefix}: {what}", gone not in beside_copy(name) and ".refused" not in beside_copy(name), f"{beside_copy(name)} after {time.monotonic() - start:.0f} s")
 
 
 def on_trial(check, info, prefix, name, daemon, old_service, log, waited=lambda: None):
@@ -132,7 +133,7 @@ def on_trial(check, info, prefix, name, daemon, old_service, log, waited=lambda:
     ended = said(stays, 480)
     check(f"{prefix}: the trial ends well", ended, ended[-1:] or log().splitlines()[-4:])
     time.sleep(20)
-    check(f"{prefix}: nothing of the trial is left", not beside(), beside())
+    check(f"{prefix}: the trial's note is gone, and the one before may stay a while", beside() in ([], [f".{name}.before"]), beside())
     check(f"{prefix}: what launchd starts is the new version now", digest(starter) == digest(program) != old_service, f"{digest(starter)} {digest(program)}")
     check(f"{prefix}: the service ran through", service() == first, f"{first} / {service()}")
     before = len(said(waits, 0))
