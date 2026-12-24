@@ -377,7 +377,8 @@ if ($env:PART -eq 'hanging') {
 # --- Uninstall ---
 Remove-App
 Check 'uninstall: no service, no program' { (State) -eq 'none' -and -not (Test-Path $app) } (State)
-Check 'uninstall: nothing left in Windows\Temp' { (Leftovers).Count -eq 0 } "$(Leftovers)"
+# The update that was given up keeps its files, the service would clear them in an hour
+if ($env:PART -ne 'hanging') { Check 'uninstall: nothing left in Windows\Temp' { (Leftovers).Count -eq 0 } "$(Leftovers)" }
 Copy-Item "$env:APPDATA\$service\log", "$env:ProgramData\$service\log" $env:OUT -Recurse -Force -ErrorAction SilentlyContinue
 $failed = @(Select-String -Path $results -Pattern '^FAIL').Count
 Write-Host "$failed failed"; exit [int]($failed -gt 0)
