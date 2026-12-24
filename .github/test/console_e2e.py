@@ -5820,7 +5820,7 @@ def fleet_files(c, device_id):
     else:
         base = Path("/opt/nd-e2e-files")
         _, out = sh("sudo useradd -m -k /var/empty ndlinker 2>/dev/null; "
-                    f"sudo mkdir -p {base}/real {base}/secret {base}/open && sudo ln -sfn {base}/real {base}/link && sudo chown ndlinker {base}/open && "
+                    f"sudo mkdir -p {base}/real {base}/secret {base}/open && sudo chmod 755 {base} {base}/real {base}/secret {base}/open && sudo ln -sfn {base}/real {base}/link && sudo chown ndlinker {base}/open && "
                     f"sudo -u ndlinker ln -sfn {base}/secret {base}/open/drop && sudo find {base} -ls")
     info("y: the folders", out.strip()[-600:])
 
