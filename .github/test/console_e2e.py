@@ -4199,11 +4199,16 @@ def mac_wait_id(seconds=120):
 MAC_FAILED_UPDATE = ("/var/root/.rustdeskupdate_failed", "/var/root/.sk.neode.neodesk-companion_service.update-failed")
 
 
+# What an update had mounted that this test's own restart of the service ended
+MAC_INTERRUPTED = set()
+
+
 def mac_update_images():
     """The disk images still attached that an update mounted: its private
     copies are below /tmp/.rustdesk* or /tmp/.neodesk*."""
     _, out = run(["hdiutil", "info"], 60)
-    return [line.strip() for line in out.splitlines() if re.search(r"/tmp/\.(rustdesk|neodesk)", line)]
+    lines = [line.strip() for line in out.splitlines() if re.search(r"/tmp/\.(rustdesk|neodesk)", line)]
+    return [line for line in lines if line not in MAC_INTERRUPTED]
 
 
 def mac_update_folders():
@@ -4247,6 +4252,7 @@ def mac_update_faults(prefix, new_dmg, old_programs, device_id):
         mac_restart_daemon(prefix)
         # The restart can end an update that had just begun by itself
         interrupted = mac_update_folders()
+        MAC_INTERRUPTED.update(mac_update_images())
         refusal = lambda: [line for line in mac_root_log_lines(r"SHA256 mismatch") if new_dmg["name"] in line]  # noqa: E731
         said = wait_for(refusal, 240, 5)
         check(f"{prefix}: an image that isn't the signed one is refused: SHA256 mismatch", bool(said), (said or mac_root_log_lines())[-3:])
