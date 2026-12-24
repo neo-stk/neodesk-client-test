@@ -1202,7 +1202,8 @@ jobs:
           cp -r .github/test/pair /c/t/wl
           cp .github/test/ui.ps1 /c/t/
           # The version each side has to run: a build's is in its package's name
-          built() { gh api "repos/$SRC/actions/runs/$1/artifacts?per_page=100" --jq '.artifacts[].name' | sed -nE 's/^neodesk-desktop-(.*)-[0-9a-f]{7,}$/\1/p' | head -1; }
+          # (once all platforms are built; before that any dev build will do)
+          built() { local v; v=$(gh api "repos/$SRC/actions/runs/$1/artifacts?per_page=100" --jq '.artifacts[].name' | sed -nE 's/^neodesk-desktop-(.*)-[0-9a-f]{7,}$/\1/p' | head -1); echo "${v:-*-dev.*}"; }
           if [ "${{ matrix.windows }}" = new ]; then
             gh run download "${{ inputs.desktop_run }}" -R "$SRC" -n neodesk-windows-installers-x86_64 -D win
             built "${{ inputs.desktop_run }}" > /c/t/want-windows

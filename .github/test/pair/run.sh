@@ -2,7 +2,7 @@
 # the Linux computer calls the Windows one and the other way round
 . /mnt/c/t/wl/lib.sh; K=$(cat $T/key)
 runs(){ # start or end: both computers run what the job installed
- for c in "Windows $(w nd version)|$(cat $T/want-windows)" "Linux $(nd --version)|$(cat $T/want-linux)"; do [ "${c%%|*}" = "${c%% *} ${c##*|}" ] && rec "PASS $1: ${c%%|*}" || { rec "FAIL $1: ${c%%|*}, not ${c##*|}"; [ "$1" = end ] || exit 1; }; done; }
+ for c in "Windows $(w nd version)|$(cat $T/want-windows)" "Linux $(nd --version)|$(cat $T/want-linux)"; do [[ "${c%%|*}" == "${c%% *} "${c##*|} ]] && rec "PASS $1: ${c%%|*}" || { rec "FAIL $1: ${c%%|*}, not ${c##*|}"; [ "$1" = end ] || exit 1; }; done; }
 [ "$PARTS" = service ] && { . $T/wl/service.sh; rec "PASS end: the service part ran through"; exit; }
 runs start
 bgl 'neodesk --server >/tmp/server.log 2>&1'; for _ in $(seq 30); do [[ "$(nd --get-id)" =~ ^[0-9]{6,}$ ]] && break; sleep 1; done
