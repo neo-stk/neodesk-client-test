@@ -144,7 +144,9 @@ class Relay:
         status, answer = console.json("POST", f"/api/mesh/devices/{device}/{kind}?relay_base=/{query}", {})
         if status != 200:
             raise ValueError(f"{kind}: {status} {answer}")
+        # No timeout: a terminal is silent until somebody types
         self.ws = websocket.create_connection("wss" + BASE[5:] + answer["browser_url"], sslopt={"cert_reqs": ssl.CERT_NONE, "check_hostname": False}, timeout=20, origin=BASE)
+        self.ws.settimeout(None)
         self.text, self.ended = "", ""
         threading.Thread(target=self._read, daemon=True).start()
 
@@ -253,18 +255,31 @@ def main():
         return
 
     ran = WORK / "ran.txt"
-    status, answer = console.call("POST", f"/api/mesh/devices/{device}/exec", {"command": f"whoami > {ran}", "shell": True})
+    # Listed as online a moment before it takes orders
+    status, answer = wait_for(lambda: (lambda got: got if got[0] == 200 else None)(
+        console.call("POST", f"/api/mesh/devices/{device}/exec", {"command": f"whoami > {ran}", "shell": True})), 20) or (0, b"never taken")
     who = wait_for(lambda: ran.exists() and ran.read_text().strip(), 30)
     check("a command runs on the computer", who, f"{status} {answer[:80]} as {who}")
 
     try:
         terminal = Relay(console, device, "terminal")
         terminal.start("1")
-        wait_for(lambda: ">" in terminal.text, 20, 0.2)
-        terminal.ws.send_binary(b"set /a 6*7\r\n")
-        got = wait_for(lambda: "42" in terminal.text, 20, 0.2)
-        check("the terminal opens and answers", got, repr(terminal.text[-300:]) + terminal.ended)
+        # The window's size right after the protocol, as the console sends it
+        terminal.ws.send(json.dumps({"ctrlChannel": "102938", "type": "termsize", "cols": 101, "rows": 33}, separators=(",", ":")))
+        prompt = wait_for(lambda: ">" in terminal.text, 40, 0.2)
+        time.sleep(3)
+        terminal.ws.send_binary(b"mode con\r")
+        got = wait_for(lambda: "101" in terminal.text, 20, 0.2)
+        check("the terminal opens and answers", prompt and "mode con" in terminal.text, repr(terminal.text[-400:]) + terminal.ended)
+        check("the terminal has the window's size", got, "")
+        check("the size is no input", "ctrlChannel" not in terminal.text)
         terminal.close()
+
+        def left():
+            return subprocess.run(["powershell", "-NoProfile", "-Command", "@(Get-CimInstance Win32_Process -Filter \"Name='MeshAgent.exe'\" | Where-Object CommandLine -match b64exec).Count"],
+                                  capture_output=True, text=True).stdout.strip()
+
+        check("leaving the terminal ends its process", wait_for(lambda: left() == "0", 20, 1), left())
     except Exception as e:
         check("the terminal opens and answers", False, repr(e))
 
