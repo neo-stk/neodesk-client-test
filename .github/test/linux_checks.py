@@ -32,7 +32,7 @@ CALLER = "/opt/ndcaller/usr/share/neodesk/neodesk"
 def main(e, c, device_id, mode):
     password = f"Nd-e2e-{random.randrange(10**6, 10**7)}"
     e.linux_app("--password", password)
-    {"sockets": lambda: e.linux_sockets(), "login": lambda: e.linux_terminals(device_id, password),
+    {"sockets": lambda: sockets(e), "login": lambda: e.linux_terminals(device_id, password),
      "waiting": lambda: waiting(e, device_id), "channels": lambda: channels(e)}[mode]()
 
 
@@ -124,47 +124,78 @@ __attribute__((constructor)) static void hold(void) {
 """
 
 
+class Holders:
+    """Stand-ins for the app: its program, or another one, with a
+    connection to one of the root service's sockets held open."""
+
+    def __init__(self, e):
+        self.e, self.folder, self.logs = e, Path("/tmp/ndhold"), {}
+        e.sh(f"sudo rm -rf {self.folder}; mkdir {self.folder}; chmod 755 {self.folder}")
+        (self.folder / "hold.c").write_text(HOLDER, encoding="ascii")
+        code, out = e.sh(f"gcc -shared -fPIC -o {self.folder}/hold.so {self.folder}/hold.c")
+        e.check("the stand-in is built", code == 0, out[-300:])
+
+    def start(self, name, socket, account="root", program="/usr/share/neodesk/neodesk"):
+        self.logs[name] = self.folder / f"{name}.txt"
+        subprocess.Popen(["sh", "-c", f"sudo -u {account} env LD_PRELOAD={self.folder}/hold.so ND_HOLD=/tmp/neodesk-service/ipc{socket} {program} > {self.logs[name]} 2>&1"])
+
+    def said(self, name):
+        return self.logs[name].read_text(encoding="utf-8", errors="replace").split()
+
+    def end(self):
+        self.e.sh("sudo pkill -f 'neodes[k]$'; true")
+
+
+def sockets(e):
+    """The refusals of console_e2e.linux_sockets, and what decides them at
+    the root service's sockets: the same connection is let in with the
+    app's program as root, and not with another program or account. (The
+    mouse's ends by itself without a screen size.)"""
+    e.linux_sockets()
+    holders = Holders(e)
+    names = ("_service", "_service_audit", "_uinput_keyboard", "_uinput_control")
+    e.sh("sudo modprobe uinput; true")
+    for name in names:
+        holders.start(f"app{name}", name)
+        holders.start(f"other{name}", name, program="/usr/bin/env")
+        holders.start(f"account{name}", name, account="nobody")
+    time.sleep(8)
+    for name in names:
+        if name == "_uinput_keyboard" and not Path("/dev/uinput").exists():
+            continue
+        for who, what, want in (("app", "the app's program as root is let in", ["open"]), ("other", "another program as root isn't", ["open", "closed"]),
+                                ("account", "nor is the app's program as another account", ["open", "closed"])):
+            got = holders.said(who + name)
+            e.check(f"s: ipc{name}: {what}", got == want, got)
+    holders.end()
+
+
 def channels(e):
     """i: the app's connections to the root service's input channels end
     when another desktop becomes the active one. A stand-in for the app,
     started by root, holds them."""
-    folder = Path("/tmp/ndhold")
-    folder.mkdir(exist_ok=True)
-    (folder / "hold.c").write_text(HOLDER, encoding="ascii")
-    code, out = e.sh(f"gcc -shared -fPIC -o {folder}/hold.so {folder}/hold.c")
-    if not e.check("i: the stand-in is built", code == 0, out[-300:]):
-        return
-    # The first two end by themselves on a computer that can't make a virtual
-    # keyboard or mouse. All three share the code that ends them
+    # The keyboard's ends by itself on a computer that can't make a virtual
+    # one, and the mouse's without a screen size. All share the code that
+    # ends them
     e.sh("sudo modprobe uinput; true")
-    names = ("keyboard", "mouse", "control") if Path("/dev/uinput").exists() else ("control",)
+    names = ("keyboard", "control") if Path("/dev/uinput").exists() else ("control",)
     e.info("i: the channels", names)
-    logs = {}
-
-    def hold(name, program="/usr/share/neodesk/neodesk"):
-        logs[name] = folder / f"{name}.txt"
-        socket = f"/tmp/neodesk-service/ipc_uinput_{name.split('-')[0]}"
-        subprocess.Popen(["sudo", "sh", "-c", f"exec env LD_PRELOAD={folder}/hold.so ND_HOLD={socket} {program} > {logs[name]} 2>&1"])
-
-    def said(name):
-        return e.sh(f"sudo cat {logs[name]}")[1].split()
-
-    hold("control-other", "/usr/bin/env")
+    holders = Holders(e)
     for name in names:
-        hold(name)
+        holders.start(name, f"_uinput_{name}")
     time.sleep(6)
-    e.check("i: another program's connection ends at once", said("control-other") == ["open", "closed"], said("control-other"))
     for name in names:
-        e.check(f"i: the {name} channel stays open for the app", said(name) == ["open"], said(name))
+        e.check(f"i: the {name} channel stays open for the app", holders.said(name) == ["open"], holders.said(name))
     shown, out = e.desktop_session("greeter")
     e.check("i: the login screen is the active session", shown, out)
     time.sleep(10)
     for name in names:
-        e.guard(f"i: the {name} channel ends with the change", said(name) == ["open", "closed"], said(name) == ["open"], said(name))
+        got = holders.said(name)
+        e.guard(f"i: the {name} channel ends with the change", got == ["open", "closed"], got == ["open"], got)
     shown, out = e.desktop_session("back")
     e.check("i: the person's session is active again", shown, out)
     time.sleep(5)
-    hold("control-again")
+    holders.start("again", "_uinput_control")
     time.sleep(6)
-    e.check("i: a new connection is taken", said("control-again") == ["open"], said("control-again"))
-    e.sh("sudo pkill -f ND_HOLD; true")
+    e.check("i: a new connection is taken", holders.said("again") == ["open"], holders.said("again"))
+    holders.end()
