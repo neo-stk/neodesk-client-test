@@ -39,14 +39,14 @@ def prepare_caller(e, screen):
     return folder
 
 
-def start_caller(screen, mode, device_id, *more):
+def start_caller(screen, mode, device_id, *more, app=APP):
     """NeoDesk Desktop as a caller on that screen."""
     return subprocess.Popen(["sudo", "env", "-i", "PATH=/usr/sbin:/usr/bin:/sbin:/bin", "HOME=/root/caller", f"DISPLAY={screen}", "LIBGL_ALWAYS_SOFTWARE=1",
-                             "dbus-run-session", APP, mode, device_id, *more], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                             "dbus-run-session", app, mode, device_id, *more], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def stop_caller(e, proc, mode):
-    e.sh(f"sudo pkill -f '^{APP} {mode}'; true")
+def stop_caller(e, proc, mode, app=APP):
+    e.sh(f"sudo pkill -f '^{app} {mode}'; true")
     try:
         proc.wait(20)
     except subprocess.TimeoutExpired:
