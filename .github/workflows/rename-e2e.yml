@@ -37,7 +37,7 @@ on:
         description: "NeoDesk server release the apps join"
         default: v3.6.0
       jobs:
-        description: "Jobs to run: macos windows linux tests updater mac-release-update installer lock lock-mac portable-win display-record pair; mesh: an unmodified MeshCentral agent on Windows with the server of console_server_ref; updater-release: updater, starting from the released old_desktop"
+        description: "Jobs to run: macos windows linux tests updater mac-release-update installer lock lock-mac mac-sockets portable-win display-record pair; mesh: an unmodified MeshCentral agent on Windows with the server of console_server_ref; updater-release: updater, starting from the released old_desktop"
         default: "macos windows linux tests"
       firewall_headless_run:
         description: "installer: Headless artifact run for the firewall cases. When set, exercise firewall rules for all three apps using the supplied installer builds."
@@ -405,6 +405,42 @@ jobs:
         if: always()
         with:
           name: service-results
+          path: out
+
+  # Who gets an answer at Desktop's sockets on a Mac (mac-sockets.sh), with
+  # the build and with 1.6.0
+  mac-sockets:
+    if: contains(inputs.jobs, 'mac-sockets')
+    strategy:
+      fail-fast: false
+      max-parallel: 1  # Macs are few
+      matrix:
+        mode: [new, old]
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: .github/test
+      - name: Fetch the build
+        run: |
+          if [ "${{ matrix.mode }}" = old ]; then gh release download desktop-v1.6.0 -R "$SRC" -D dmg -p "neodesk-*-macos-x86_64.dmg"
+          else gh run download "${{ inputs.desktop_run }}" -R "$SRC" -n neodesk-unsigned-macos-x86_64 -D dmg; fi
+      - name: Keep the published releases out of reach
+        run: bash .github/test/published-releases.sh block
+      - name: Sockets
+        env:
+          MODE: ${{ matrix.mode }}
+          OUT: ${{ github.workspace }}/out
+          HERE: ${{ github.workspace }}/.github/test
+        run: DMG="$(ls "$PWD"/dmg/*.dmg | head -n1)" bash .github/test/mac-sockets.sh
+      - name: Put the hosts file back
+        if: always()
+        run: bash .github/test/published-releases.sh allow
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac-sockets-${{ matrix.mode }}
           path: out
 
   # The Windows installers of desktop_run: silent install with the server's
