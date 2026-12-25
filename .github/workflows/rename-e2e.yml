@@ -37,7 +37,7 @@ on:
         description: "NeoDesk server release the apps join"
         default: v3.6.0
       jobs:
-        description: "Jobs to run: macos windows linux tests updater mac-release-update installer lock lock-mac mac-sockets portable-win display-record pair; mac-signed-out: terminal and files on a managed Mac while nobody is signed in, on the Macs of signed_out; password-kept: the permanent password still opens a session after an update from old_desktop to desktop_run, on Windows; mesh: an unmodified MeshCentral agent on Windows with the server of console_server_ref; updater-release: updater, starting from the released old_desktop"
+        description: "Jobs to run: macos windows linux tests updater mac-release-update installer lock lock-mac mac-sockets portable-win display-record pair; mac-signed-out: terminal and files on a managed Mac while nobody is signed in, on the Macs console_matrix names (see the job); password-kept: the permanent password still opens a session after an update from old_desktop to desktop_run, on Windows; mesh: an unmodified MeshCentral agent on Windows with the server of console_server_ref; updater-release: updater, starting from the released old_desktop"
         default: "macos windows linux tests"
       firewall_headless_run:
         description: "installer: Headless artifact run for the firewall cases. When set, exercise firewall rules for all three apps using the supplied installer builds."
@@ -82,9 +82,6 @@ on:
         description: "console, win-desktop and linux-rules: fail when the build under test has no device audit file (neodeskapp/neodesk-client#270); its checks run whenever the build has it"
         type: boolean
         default: false
-      signed_out:
-        description: 'mac-signed-out: the Macs, as JSON. look asks macOS with somebody signed in and needs no builds (give 0 for the runs): {"look":["macos-15-intel","macos-15","macos-26"]}. round signs out and opens sessions: {"round":[{"os":"macos-15-intel","who":"another"}]}, where another account or the same as the sessions signs in at the end, with companion_run a run of test-build.yml (app=companion) for the processor or of the Companion release workflow'
-        default: '{"look":["macos-15-intel"]}'
       console_matrix:
         description: "console: the parts to run, as a JSON list. The long ones also run in pieces side by side, which together are mode fresh: win-desktop and linux-desktop as base, rule and org, win-wazuh and linux-wazuh as install and manage"
         default: >-
@@ -780,7 +777,7 @@ jobs:
   # (console_builds), served to the server by fake_github.py.
   # The server of the same commit for macOS, which the releases don't carry.
   console-server-darwin:
-    if: (contains(inputs.jobs, 'console') && contains(inputs.console_matrix, 'macos')) || (contains(inputs.jobs, 'mac-signed-out') && fromJSON(inputs.signed_out).round[0])
+    if: (contains(inputs.jobs, 'console') && contains(inputs.console_matrix, 'macos')) || (contains(inputs.jobs, 'mac-signed-out') && fromJSON(inputs.console_matrix).round[0])
     runs-on: ubuntu-24.04
     steps:
       - name: The commit of the server release under test
@@ -1222,12 +1219,17 @@ jobs:
   # console_server_ref and signs the runner's account out, which ends its
   # job: its results are then on a results/ branch, the one thing it pushes.
   # The results are sealed (mac_signed_out/seal.py).
+  # Not together with console, since console_matrix is theirs here:
+  #   {"look":["macos-15-intel","macos-15","macos-26"]}
+  #   {"round":[{"os":"macos-15-intel","who":"another"}]}
+  # who signs in at the end is another account or the same as the sessions';
+  # nobody only asks a released app at the login window.
   mac-signed-out-look:
-    if: contains(inputs.jobs, 'mac-signed-out') && fromJSON(inputs.signed_out).look[0]
+    if: contains(inputs.jobs, 'mac-signed-out') && fromJSON(inputs.console_matrix).look[0]
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(inputs.signed_out).look }}
+        os: ${{ fromJSON(inputs.console_matrix).look }}
     name: mac-signed-out look ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
@@ -1249,11 +1251,11 @@ jobs:
 
   mac-signed-out-round:
     needs: console-server-darwin
-    if: contains(inputs.jobs, 'mac-signed-out') && fromJSON(inputs.signed_out).round[0]
+    if: contains(inputs.jobs, 'mac-signed-out') && fromJSON(inputs.console_matrix).round[0]
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(inputs.signed_out).round }}
+        include: ${{ fromJSON(inputs.console_matrix).round }}
     name: mac-signed-out round ${{ matrix.os }}, ${{ matrix.who }} signs in
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
