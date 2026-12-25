@@ -4,10 +4,10 @@ GitHub serves (fake_github.py), so an installed Desktop updates itself to a
 build that is not published (test repo only).
 
     stand_in_desktop.py release <packages> <root> <key file>
-    stand_in_desktop.py trust <librustdesk.dll> <key file>
+    stand_in_desktop.py trust <program or library> <key file>
 
 release: <packages> is the folder of a run's artifact neodesk-desktop-<version>-<sha>.
-Its Windows packages go to <root>/neo-stk/neodesk-client/desktop-v<version>/
+Its Windows or macOS packages (the dmg) go to <root>/neo-stk/neodesk-client/desktop-v<version>/
 with a manifest, SHA256SUMS and a signature by a key made here, whose public
 half goes into <key file>. Prints the version.
 
@@ -35,10 +35,10 @@ def release(packages: Path, root: Path, key_file: Path) -> str:
 
     found = {}
     for p in packages.rglob("*"):
-        if m := re.fullmatch(r"neodesk-(\d.*)-windows-x86_64\.(msi|exe)", p.name):
+        if m := re.fullmatch(r"neodesk-(\d.*)-(?:windows-x86_64\.(?:msi|exe)|macos-(?:x86_64|aarch64)\.dmg)", p.name):
             found[p] = m.group(1)
-    if len(found) != 2 or len(set(found.values())) != 1:
-        sys.exit(f"{packages}: not the exe and the MSI of one Desktop build ({[p.name for p in found]})")
+    if not found or len(set(found.values())) != 1:
+        sys.exit(f"{packages}: not the packages of one Desktop build ({[p.name for p in found]})")
     version = next(iter(found.values()))
     tag = f"desktop-v{version}"
     target = root / REPO / tag
@@ -65,9 +65,16 @@ def release(packages: Path, root: Path, key_file: Path) -> str:
 
 def trust(library: Path, key_file: Path) -> None:
     data = library.read_bytes()
-    if data.count(RELEASE_KEY) != 1:
-        sys.exit(f"{library}: the release key is in it {data.count(RELEASE_KEY)} times, not once")
-    library.write_bytes(data.replace(RELEASE_KEY, key_file.read_bytes()))
+    key = key_file.read_bytes()
+    # An Intel Mac's compiler puts the key into the code in four parts
+    for size in (32, 8):
+        parts = [(RELEASE_KEY[i:i + size], key[i:i + size]) for i in range(0, 32, size)]
+        if all(data.count(old) == 1 for old, _ in parts):
+            for old, new in parts:
+                data = data.replace(old, new)
+            library.write_bytes(data)
+            return
+    sys.exit(f"{library}: the release key is not in it exactly once")
 
 
 if __name__ == "__main__":

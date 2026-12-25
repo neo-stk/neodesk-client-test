@@ -16,8 +16,14 @@ on:
         description: "Run of the Companion release workflow in the source repository"
         required: true
       desktop_run_next:
-        description: "updater, Windows: a run of the Desktop release workflow with a newer build than desktop_run, the update the app takes (empty: the newest published release)"
+        description: "updater, Windows: a run of the Desktop release workflow with a newer build than desktop_run, the update the app takes (empty: the newest published release). mac-release-update: the runs, one per kind of Mac, whose version is above the newest published release"
         default: ""
+      mac_old_run:
+        description: "mac-release-update: what to update from instead of the newest published release: a release (desktop-v1.6.1), or a run of the Desktop release workflow whose service runs from a copy (kinds trial and lost; the same run as desktop_run_next: that build, repacked as the next version)"
+        default: ""
+      mac_matrix:
+        description: "mac-release-update: the Macs and kinds to run, as a JSON list"
+        default: '[{"os":"macos-15-intel","kind":"silent"},{"os":"macos-15-intel","kind":"password"},{"os":"xcode-27","kind":"silent"},{"os":"xcode-27","kind":"password"}]'
       source_repo:
         description: "Repository of the runs and of the old releases"
         default: neo-stk/neodesk-client
@@ -31,7 +37,7 @@ on:
         description: "NeoDesk server release the apps join"
         default: v3.6.0
       jobs:
-        description: "Jobs to run: macos windows linux tests updater installer lock lock-mac portable-win pair; mesh: an unmodified MeshCentral agent on Windows with the server of console_server_ref; updater-release: updater, starting from the released old_desktop"
+        description: "Jobs to run: macos windows linux tests updater mac-release-update installer lock lock-mac portable-win pair; mesh: an unmodified MeshCentral agent on Windows with the server of console_server_ref; updater-release: updater, starting from the released old_desktop"
         default: "macos windows linux tests"
       firewall_headless_run:
         description: "installer: Headless artifact run for the firewall cases. When set, exercise firewall rules for all three apps using the supplied installer builds."
@@ -647,6 +653,81 @@ jobs:
         if: always()
         with:
           name: updater-${{ matrix.os }}${{ matrix.kind && format('-{0}', matrix.kind) }}-results
+          path: out
+
+  # The newest published Desktop on macOS updates to the signed build of
+  # desktop_run_next, by itself and with the password; before that a refused
+  # image and the way back (mac_release_update.py).
+  mac-release-update:
+    if: contains(inputs.jobs, 'mac-release-update')
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.mac_matrix) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: .github/test
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Fetch the release and the build
+        id: fetch
+        run: |
+          set -euo pipefail
+          arch=aarch64; if [ "$(uname -m)" = x86_64 ]; then arch=x86_64; fi
+          tag="$(gh api "repos/$SRC/releases?per_page=100" --jq '[.[] | select((.draft or .prerelease | not) and (.tag_name | startswith("desktop-v")))][0].tag_name')"
+          # A run's dmg into a folder. While the run goes on it is only in the
+          # build's own artifact, under a name without the whole version
+          dmg_of() {
+            gh run download "$1" -R "$SRC" -p 'neodesk-desktop-*' -D "raw/$2/$1" || gh run download "$1" -R "$SRC" -n "neodesk-unsigned-macos-$arch" -D "raw/$2/$1"
+            mkdir -p "$2"
+            find "raw/$2/$1" -name "neodesk-*$arch.dmg" | while read -r file; do
+              name="$(basename "$file")"
+              case "$name" in *-macos-*) ;; *)
+                mount="$(mktemp -d)"; hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$file" >/dev/null
+                name="neodesk-$(/usr/libexec/PlistBuddy -c 'Print :NDVersion' "$mount"/*.app/Contents/Info.plist)-macos-$arch.dmg"
+                hdiutil detach "$mount" -force >/dev/null ;;
+              esac
+              cp "$file" "$2/$name"
+            done
+          }
+          old="${{ inputs.mac_old_run }}"
+          case "$old" in desktop-v*) tag="$old" old="" ;; esac
+          if [ -n "$old" ]; then
+            dmg_of "$old" old
+          else gh release download "$tag" -R "$SRC" -p "neodesk-*-macos-$arch.dmg" -D old; fi
+          # One run per kind of Mac: the other one's has no dmg for this Mac
+          for run in ${{ inputs.desktop_run_next }}; do dmg_of "$run" new || true; done
+          ls old new
+          dmg="$(ls new/*.dmg)"; version="${dmg#new/neodesk-}"
+          printf 'OLD_DMG=%s\nNEW_DMG=%s\nNEW_VERSION=%s\n' "$PWD/$(ls old/*.dmg)" "$PWD/$dmg" "${version%-macos-*}" >> "$GITHUB_ENV"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v5
+        with:
+          repository: ${{ inputs.source_repo }}
+          ref: ${{ steps.fetch.outputs.tag }}
+          path: old-src
+          sparse-checkout: src/platform
+      - name: Keep the published releases out of reach
+        run: bash .github/test/published-releases.sh block
+      - name: Update the release
+        env:
+          KIND: ${{ matrix.kind }}
+          OLD_SRC: ${{ github.workspace }}/old-src
+          OUT: ${{ github.workspace }}/out
+        run: |
+          python3 -m pip install --quiet cryptography
+          python3 .github/test/mac_release_update.py
+      - name: Put the hosts file back
+        if: always()
+        run: bash .github/test/published-releases.sh allow
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac-release-update-${{ matrix.os }}-${{ matrix.kind }}
           path: out
 
   # The console built from server main with the renamed apps, end to end
