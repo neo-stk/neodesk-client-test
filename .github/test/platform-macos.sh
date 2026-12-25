@@ -34,14 +34,6 @@ shot() { # name
 id_in() { # toml
   sudo grep -E '^(enc_id|id) *=' "$1" 2>/dev/null | head -n1 | sed -E "s/^[a-z_]+ *= *//; s/[\"']//g"
 }
-filled() { # file
-  python3 - "$1" "$APP_NAME" <<'PY'
-import sys
-s = open(sys.argv[1], encoding="utf-8").read()
-s = s.replace("com.carriez.rustdesk", "sk.neode.neodesk").replace("rustdesk", sys.argv[2].lower()).replace("RustDesk", sys.argv[2])
-sys.stdout.write(s)
-PY
-}
 
 # 1. First start
 mnt="$(mktemp -d)"
@@ -82,16 +74,12 @@ else:
     text = text.rstrip("\n") + "\n\n[options]\n" + line
 open(path, "w", encoding="utf-8").write(text)
 PY
-script="$(filled "$SRC/src/platform/privileges_scripts/install.scpt")"
-daemon="$(filled "$SRC/src/platform/privileges_scripts/daemon.plist")"
-agent="$(filled "$SRC/src/platform/privileges_scripts/agent.plist")"
-# install.scpt with the prefs folder as the app passes it, where it takes one
-nargs="$(sed -n 's/^on run {\(.*\)}.*/\1/p' "$SRC/src/platform/privileges_scripts/install.scpt" | tr ',' '\n' | wc -l | tr -d ' ')"
-if [ "$nargs" -ge 5 ]; then
-  sudo osascript -e "$script" "$daemon" "$agent" "$USER_NAME" "" "$user_dir" > "$OUT/install.log" 2>&1
-else
-  sudo osascript -e "$script" "$daemon" "$agent" "$USER_NAME" "" > "$OUT/install.log" 2>&1
-fi
+# Install the service with the app's own command, as the install button
+# does. Since 1.7.1 the install.scpt arguments changed and the service runs
+# from a root-owned copy under /Library/Application Support; sudo keeps the
+# person's HOME on macOS, so the install still copies the person's settings
+# to root's folder.
+sudo "$BIN" --install-service > "$OUT/install.log" 2>&1
 info "install script exit" "$? $(tr '\n' ' ' < "$OUT/install.log" | head -c 300)"
 root_config2="/var/root/Library/Preferences/$(basename "$user_dir")/${APP_NAME}2.toml"
 check "service: the install copied the person's settings to root's" sudo grep -q "^enable-lan-discovery = 'N'" "$root_config2"

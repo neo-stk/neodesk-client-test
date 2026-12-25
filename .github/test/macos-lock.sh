@@ -25,25 +25,18 @@ hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$NEW_DMG" >/dev/null
 ditto "$mnt/NeoDesk Desktop.app" "$APP"
 hdiutil detach "$mnt" -force >/dev/null
 xattr -cr "$APP" || true
-filled() {
-  python3 - "$1" "NeoDesk Desktop" <<'PY'
-import sys
-s = open(sys.argv[1], encoding="utf-8").read()
-s = s.replace("com.carriez.rustdesk", "sk.neode.neodesk").replace("rustdesk", sys.argv[2].lower()).replace("RustDesk", sys.argv[2])
-sys.stdout.write(s)
-PY
-}
-scripts="$NEW_SRC/src/platform/privileges_scripts"
-n="$(sed -n 's/^on run {\(.*\)}.*/\1/p' "$scripts/install.scpt" | tr ',' '\n' | wc -l | tr -d ' ')"
-args=("$USER_NAME" "")
-[ "$n" -ge 5 ] && args+=("$HOME/Library/Preferences/sk.neode.NeoDesk-Desktop")
-sudo osascript -e "$(filled "$scripts/install.scpt")" "$(filled "$scripts/daemon.plist")" "$(filled "$scripts/agent.plist")" "${args[@]}" > "$OUT/install.log" 2>&1
+# Install with the app's own command: since 1.7.1 the install.scpt
+# arguments changed and the service runs from a root-owned copy, so filling
+# it by hand installs nothing. sudo keeps the person's HOME on macOS, so the
+# agent that holds the lock is still the person's.
+service_running() { sudo launchctl print system/sk.neode.neodesk_service 2>/dev/null | grep -Eq '^[[:space:]]*state = running'; }
+# The agent runs as the copy's `service --agent`; its pid comes from launchd.
+server_pid() { launchctl print "gui/$UID_N/sk.neode.neodesk_server" 2>/dev/null | sed -n 's/^[[:space:]]*pid = \([0-9][0-9]*\).*/\1/p' | head -n1; }
+sudo "$EXE" --install-service > "$OUT/install.log" 2>&1
 info "install exit" "$?"
-launchctl bootout "gui/$UID_N/sk.neode.neodesk_server" >/dev/null 2>&1 || true
-launchctl load -w "$AGENT" >/dev/null 2>&1 || true
-sleep 20
-server_pid() { pgrep -f "NeoDesk Desktop.app/Contents/MacOS/NeoDesk Desktop --server" | head -n1; }
-check "the service runs" sh -c "pgrep -fl '$APP/Contents/MacOS/service' | grep -q ."
+for _ in $(seq 1 30); do service_running && break; sleep 2; done
+sleep 10
+check "the service runs" service_running
 check "the agent (--server) runs" test -n "$(server_pid)"
 info "processes" "$(pgrep -fl 'NeoDesk Desktop' | tr '\n' ';')"
 

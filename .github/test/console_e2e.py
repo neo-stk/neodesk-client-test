@@ -4028,7 +4028,7 @@ def restart_and_update(c, prefix, kind, app, device_id, settings, old_version, n
     done = wait_for(updated, UPDATE_WITHIN, 10)
     took = time.monotonic() - t0
     counts = version_counts(auto_import(c), kind)
-    info(f"{prefix}: from the restart to the new version", f"{took:.0f} s" if done else f"more than {UPDATE_WITHIN} s")
+    info(f"{prefix}: from the look for the update to the new version", f"{took:.0f} s" if done else f"more than {UPDATE_WITHIN} s")
     check(f"{prefix}: the heartbeats name {kind} {new_version} and none {old_version}", counts.get(new_version) and not counts.get(old_version),
           f"versions {auto_import(c).get('versions')}")
     left = differing(app, new_programs)
@@ -4276,6 +4276,30 @@ def mac_restart_daemon(prefix):
     info(f"{prefix}: the root service restarted", f"exit {code} {out.strip()[-200:]}")
 
 
+def mac_daemon_seconds():
+    """How long the root service has been running, None when it isn't."""
+    _, out = run(["sudo", "launchctl", "print", mac_daemon_label()], 30)
+    pid = re.search(r"^\s*pid = (\d+)", out, re.M)
+    took = run(["ps", "-o", "etime=", "-p", pid.group(1)], 30)[1].strip() if pid else ""
+    parts = re.fullmatch(r"(?:(?:(\d+)-)?(\d+):)?(\d+):(\d+)", took)
+    if not parts:
+        return None
+    days, hours, minutes, seconds = (int(part or 0) for part in parts.groups())
+    return ((days * 24 + hours) * 60 + minutes) * 60 + seconds
+
+
+def mac_look_for_update(prefix, version):
+    """Has the root service look for the update now. It looks by itself 30 s
+    after its start, and a restart then would end the update it has begun,
+    so the restart comes after that look, and only if it found nothing."""
+    wait_for(lambda: (mac_daemon_seconds() or 0) >= 45, 90, 2)
+    found = mac_root_log_lines(rf"Companion update {re.escape(version)} found")
+    if found:
+        info(f"{prefix}: the root service found the update by itself, no restart", found[-1:])
+    else:
+        mac_restart_daemon(prefix)
+
+
 def mac_old_app_runs_on(prefix, label, old_programs, device_id):
     """After an update that didn't happen: the old app is whole, its
     service and agent run with the same ID, and nothing of the try is left
@@ -4399,7 +4423,10 @@ def mac_update_generic(c):
     if MODE == "faults" and new_dmg:
         mac_update_faults(prefix, new_dmg, old_programs, device_id)
     t0 = time.monotonic()
-    mac_restart_daemon(prefix)
+    if MODE == "faults":
+        mac_restart_daemon(prefix)
+    else:
+        mac_look_for_update(prefix, new_version)
 
     def updated():
         counts = version_counts(auto_import(c), "generic")
@@ -4407,7 +4434,7 @@ def mac_update_generic(c):
 
     done = wait_for(updated, UPDATE_WITHIN, 10)
     took = time.monotonic() - t0
-    info(f"{prefix}: from the restart to the new version", f"{took:.0f} s" if done else f"more than {UPDATE_WITHIN} s")
+    info(f"{prefix}: from the look for the update to the new version", f"{took:.0f} s" if done else f"more than {UPDATE_WITHIN} s")
     counts = version_counts(auto_import(c), "generic")
     check(f"{prefix}: the heartbeats name generic {new_version} and none {old_version}", counts.get(new_version) and not counts.get(old_version),
           f"versions {auto_import(c).get('versions')}")
@@ -4788,7 +4815,7 @@ def mac_update_embedded(c):
 
     done = wait_for(updated, UPDATE_WITHIN, 10)
     took = time.monotonic() - t0
-    info(f"{prefix}: from the restart to the new version", f"{took:.0f} s" if done else f"more than {UPDATE_WITHIN} s")
+    info(f"{prefix}: from the look for the update to the new version", f"{took:.0f} s" if done else f"more than {UPDATE_WITHIN} s")
     counts = version_counts(auto_import(c), "embedded")
     check(f"{prefix}: the heartbeats name embedded {new_version} and none {old_version}", counts.get(new_version) and not counts.get(old_version),
           f"versions {auto_import(c).get('versions')}")

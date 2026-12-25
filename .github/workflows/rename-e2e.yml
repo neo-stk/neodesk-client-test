@@ -37,7 +37,7 @@ on:
         description: "NeoDesk server release the apps join"
         default: v3.6.0
       jobs:
-        description: "Jobs to run: macos windows linux tests updater mac-release-update installer lock lock-mac mac-sockets portable-win display-record pair; mac-signed-out: terminal and files on a managed Mac while nobody is signed in, on the Macs of signed_out; mesh: an unmodified MeshCentral agent on Windows with the server of console_server_ref; updater-release: updater, starting from the released old_desktop"
+        description: "Jobs to run: macos windows linux tests updater mac-release-update installer lock lock-mac mac-sockets portable-win display-record pair; mac-signed-out: terminal and files on a managed Mac while nobody is signed in, on the Macs of signed_out; password-kept: the permanent password still opens a session after an update from old_desktop to desktop_run, on Windows; mesh: an unmodified MeshCentral agent on Windows with the server of console_server_ref; updater-release: updater, starting from the released old_desktop"
         default: "macos windows linux tests"
       firewall_headless_run:
         description: "installer: Headless artifact run for the firewall cases. When set, exercise firewall rules for all three apps using the supplied installer builds."
@@ -72,6 +72,9 @@ on:
       pair_parts:
         description: "pair: what to check, of sessions, displays, files, signin and tunnels (password: of them only the changed password); service: NeoDesk Headless on Windows, alone; autologin-old: auto login with old_desktop on both sides; waiting: a call the person on Windows hasn't answered yet, with old_desktop desktop-v1.6.0"
         default: "sessions displays files signin"
+      kept_kinds:
+        description: "password-kept: the cases, as a JSON list: exe, msi, portable, exe-2fa, exe-removed"
+        default: '["exe","msi","portable","exe-2fa","exe-removed"]'
       kx_old_desktop:
         description: "console, win-desktop: a released Desktop (e.g. desktop-v1.6.0-rc.3) for sessions between it and desktop_run in both directions, with the key exchange version each ran (empty: skipped)"
         default: ""
@@ -1569,6 +1572,89 @@ jobs:
         if: always()
         with:
           name: pair-windows-${{ matrix.windows }}-linux-${{ matrix.linux }}-results
+          path: C:\t\out
+
+  # The permanent password lets its owner in after an update nobody sits in
+  # front of (pair/password-kept.sh): the runner, updated from old_desktop to
+  # desktop_run (a run, or a release such as desktop-v1.7.1), and an Ubuntu
+  # beside it under WSL2 that signs in on it and runs the server.
+  password-kept:
+    if: contains(inputs.jobs, 'password-kept')
+    strategy:
+      fail-fast: false
+      matrix:
+        # exe-removed loses its password before the update and has to fail at
+        # the last sign-in, and only there
+        kind: ${{ fromJSON(inputs.kept_kinds) }}
+    name: password kept, ${{ matrix.kind }}
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      KIND: ${{ matrix.kind }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: .github/test
+      - name: Fetch the packages and the server
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /c/t/out /c/t/old /c/t/new lin srv
+          cp -r .github/test/pair /c/t/wl
+          cp .github/test/ui.ps1 /c/t/
+          gh release download "${{ inputs.old_desktop }}" -R "$SRC" -D /c/t/old -p "neodesk-[0-9]*-windows-x86_64.exe" -p "neodesk-[0-9]*-windows-x86_64.msi"
+          echo "${{ inputs.old_desktop }}" | sed 's/^desktop-v//' > /c/t/want-old
+          case "${{ inputs.desktop_run }}" in
+            desktop-v*) gh release download "${{ inputs.desktop_run }}" -R "$SRC" -D /c/t/new -p "neodesk-[0-9]*-windows-x86_64.exe" -p "neodesk-[0-9]*-windows-x86_64.msi" ;;
+            *) gh run download "${{ inputs.desktop_run }}" -R "$SRC" -p 'neodesk-desktop-*' -D new
+               find new -name 'neodesk-[0-9]*-windows-x86_64.*' -exec mv {} /c/t/new/ \; ;;
+          esac
+          # The caller is a released app and stays the same over the update
+          gh release download desktop-v1.7.1 -R "$SRC" -D lin -p "neodesk-[0-9]*-linux-x86_64.deb"
+          gh release download "${{ inputs.console_server == 'dev' && 'v4.3.2' || inputs.console_server }}" -R neo-stk/neodesk -p neodesk-server-linux-amd64 -D srv
+          cp "$(find lin -name '*.deb' | head -1)" /c/t/linux.deb
+          cp srv/neodesk-server-linux-amd64 /c/t/server
+          sha256sum /c/t/old/* /c/t/new/* /c/t/linux.deb /c/t/server
+      - name: Stand in for GitHub and install the old version
+        shell: pwsh
+        run: |
+          $test = "${{ github.workspace }}\.github\test"
+          curl.exe -sSfL --retry 3 -o u.wsl https://releases.ubuntu.com/24.04/ubuntu-24.04.3-wsl-amd64.wsl
+          if ((Get-FileHash u.wsl).Hash -ne 'c74833a55e525b1e99e1541509c566bb3e32bdb53bf27ea3347174364a57f47c') { throw 'the Ubuntu image is not the expected one' }
+          C:\t\wl\kept.ps1 stand-in C:\t\new "$test\fake_github.py" | Tee-Object -Variable version
+          Set-Content C:\t\want-new $version -NoNewline
+          if ($env:KIND -eq 'exe-2fa') { python C:\t\wl\totp.py plant C:\t\2fa.txt C:\t\2fa-secret.txt }
+          if ($env:KIND -ne 'portable') { C:\t\wl\kept.ps1 install-old ($env:KIND -replace '-.*') $test }
+          New-NetFirewallRule -DisplayName pair -Direction Inbound -Action Allow | Out-Null
+          Set-Content $env:USERPROFILE\.wslconfig "[wsl2]`nguiApplications=false`nmemory=6GB"
+          wsl --import u C:\u u.wsl --version 2
+          wsl -d u -u root -- sh -c 'printf "[boot]\nsystemd=false\n" > /etc/wsl.conf'
+          wsl --terminate u
+          Get-ChildItem C:\t\wl\*.sh, C:\t\wl\loginctl | ForEach-Object { [IO.File]::WriteAllText($_.FullName, [IO.File]::ReadAllText($_.FullName).Replace("`r", '')) }
+      # In one call: WSL ends what it runs soon after the last one
+      - name: Sign in, update, sign in again
+        shell: pwsh
+        timeout-minutes: 45
+        run: |
+          wsl -d u -u root -- bash -c 'bash /mnt/c/t/wl/setup.sh; KIND=${{ matrix.kind }} bash /mnt/c/t/wl/password-kept.sh'
+          exit 0
+      - name: Results
+        if: always()
+        shell: bash
+        run: |
+          bash .github/test/published-releases.sh allow
+          r=/c/t/out/results.txt; cat "$r"
+          cp /c/t/stand-in/github/requests.log /c/t/out/stand-in-requests.log || true
+          grep -q '^PASS end:' "$r"
+          if [ "$KIND" = exe-removed ]; then
+            [ "$(grep -c '^FAIL' "$r")" = 1 ] && grep -q '^FAIL after the update: the password opens a session' "$r" && echo "The check notices a lost password."
+          else
+            ! grep -q '^FAIL' "$r"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: password-kept-${{ matrix.kind }}-results
           path: C:\t\out
 
   # The MeshCentral agent as its makers ship it, installed on the runner, with

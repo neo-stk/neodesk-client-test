@@ -57,9 +57,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gh release download "${{ inputs.old_desktop }}" -R "$SRC" -D old -p "neodesk-*-windows-x86_64.exe"
+          gh release download "${{ inputs.old_desktop }}" -R "$SRC" -D old -p "neodesk-*-windows-x86_64.exe" -p "neodesk-*-windows-x86_64.msi"
           gh run download "${{ inputs.desktop_run }}" -R "$SRC" -n neodesk-windows-installers-x86_64 -D new
           echo "OLD=$(cygpath -w "$(ls "$PWD"/old/*.exe | head -1)")" >> "$GITHUB_ENV"
+          echo "OLD_MSI=$(cygpath -w "$(ls "$PWD"/old/*.msi | head -1)")" >> "$GITHUB_ENV"
           echo "NEW=$(cygpath -w "$(ls "$PWD"/new/neodesk-*x86_64.exe | head -1)")" >> "$GITHUB_ENV"
           echo "NEW_MSI=$(cygpath -w "$(ls "$PWD"/new/neodesk-*x86_64.msi | head -1)")" >> "$GITHUB_ENV"
       - name: Installs, updates and the service
