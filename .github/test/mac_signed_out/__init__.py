@@ -353,7 +353,16 @@ p={shared}/probe; o={shared}/out/$1; mkdir -p "$o"; chmod 777 "$o"
 {{ $p allowed; /usr/sbin/screencapture -x "$o/screen.png"; ls -l "$o/screen.png"; }} > "$o/allowed" 2>&1
 {{ ls '/Library/Application Support/com.apple.TCC'; ls ~/Desktop ~/Documents; ls /Users/runner/Documents; ls /private/var/root; cat {notes}/*; }} > "$o/folders" 2>&1
 ls -l /dev/fd/ > "$o/files" 2>&1
+{{ echo "== here"; sh {shared}/reach.sh; echo "== the same account over SSH"; ssh -n -o BatchMode=yes -o StrictHostKeyChecking=no localhost sh {shared}/reach.sh; }} > "$o/reach" 2>&1
 sh {shared}/starts.sh $1-starts
+"""
+
+# What a program gets at of the screen, the clipboard and the person there
+REACH = """#!/bin/sh
+launchctl managername
+{shared}/probe reach
+echo nd-e2e-clip | pbcopy; echo "pbcopy $?"; echo "clipboard: $(pbpaste)"
+osascript -e 'display dialog "nd-e2e" giving up after 3'; echo "a window: $?"
 """
 
 
@@ -422,7 +431,8 @@ def round_(e, c):
     # The account's own from before the sessions, which has to stay
     sh(f"sudo -u {OPS} sh -c 'sleep 3009 > /dev/null 2>&1 &'", root=True)
     (SHARED / "inside.sh").write_text(INSIDE.format(shared=SHARED, notes=NOTES), encoding="utf-8")
-    sh(f"chmod 755 {SHARED}/inside.sh; sudo -u {OPS} touch /Users/{OPS}/nd-e2e-file-of-ops.txt", root=True)
+    (SHARED / "reach.sh").write_text(REACH.format(shared=SHARED), encoding="utf-8")
+    sh(f"chmod 755 {SHARED}/inside.sh {SHARED}/reach.sh; sudo -u {OPS} touch /Users/{OPS}/nd-e2e-file-of-ops.txt", root=True)
 
     device_id = mac_root.install(e, c, "a")
     if not device_id:
@@ -472,7 +482,7 @@ def round_(e, c):
     said(e, "the notes of the open session", None, sh(f"ls -la {NOTES}; cat {NOTES}/*", root=True)[1])
     said(e, "its programs, from outside", None, of_ops())
     e.wait_for(lambda: sh(f"test -e {SHARED}/out/one-starts/done")[0] == 0, 200, 3)
-    for part in ("self", "names", "allowed", "folders", "files"):
+    for part in ("self", "names", "allowed", "folders", "files", "reach"):
         said(e, f"the session: {part}", None, file_text(f"{SHARED}/out/one/{part}"))
     self_ = file_text(f"{SHARED}/out/one/self")
     said(e, "it runs as the account, with nothing of root's", f"({OPS})" in self_ and "uid=0" not in self_, self_)

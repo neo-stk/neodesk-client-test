@@ -10,6 +10,7 @@
  *   probe run ...                starts ... and waits, as a shell would
  *   probe allowed                what the privacy settings allow this program
  *   probe responsible <pid>      who answers for pid
+ *   probe reach                  what of the screen this program gets at
  *   probe console                who is at the screen, as macOS tells the app
  */
 #include <ApplicationServices/ApplicationServices.h>
@@ -101,6 +102,11 @@ static int enter(uid_t uid, gid_t gid, char **argv) {
     return perror(argv[0]), 3;
 }
 
+static CGEventRef pass(CGEventTapProxy proxy, CGEventType type, CGEventRef event, void *data) {
+    (void)proxy, (void)type, (void)data;
+    return event;
+}
+
 int main(int argc, char **argv) {
     const char *what = argc > 1 ? argv[1] : "";
     if (!strcmp(what, "session")) {
@@ -116,6 +122,15 @@ int main(int argc, char **argv) {
     if (!strcmp(what, "run") && argc > 2) return start(argv + 2, 0, 0);
     if (!strcmp(what, "allowed")) {
         printf("screen %d, keys %d, accessibility %d\n", CGPreflightScreenCaptureAccess(), CGPreflightPostEventAccess(), AXIsProcessTrusted());
+        return 0;
+    }
+    if (!strcmp(what, "reach")) {
+        CFDictionaryRef session = CGSessionCopyCurrentDictionary();
+        CFArrayRef windows = CGWindowListCopyWindowInfo(kCGWindowListOptionAll, kCGNullWindowID);
+        CFMachPortRef keys = CGEventTapCreate(kCGSessionEventTap, kCGHeadInsertEventTap, kCGEventTapOptionListenOnly,
+                                              CGEventMaskBit(kCGEventKeyDown), pass, NULL);
+        printf("a session of the window server %s, windows listed %ld, may listen to keys %s\n", session ? "yes" : "no",
+               windows ? (long)CFArrayGetCount(windows) : -1L, keys ? "yes" : "no");
         return 0;
     }
     if (!strcmp(what, "console")) {
