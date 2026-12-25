@@ -104,8 +104,19 @@ uninstall_jobs() {
   sudo rm -rf "/Applications/$OLD_NAME.app" "/Applications/NeoDesk Desktop.app"
   sleep 3
 }
-service_runs() { # bundle
+service_runs() { # bundle (old mechanism: the service runs from /Applications)
   pgrep -fl "$1/Contents/MacOS/service" | grep -q .
+}
+# Since 1.7.1 the service runs from a root-owned copy under /Library/
+# Application Support, started by the app's own --install-service, so the
+# robust check is launchctl's own state (as mac_release_update.py uses).
+service_running() { sudo launchctl print system/sk.neode.neodesk_service 2>/dev/null | grep -Eq '^[[:space:]]*state = running'; }
+agent_running() { launchctl print "gui/$UID_N/sk.neode.neodesk_server" 2>/dev/null | grep -Eq '^[[:space:]]*state = running'; }
+install_new() { # installed app binary: installs the service as the install button does
+  sudo "$1" --install-service > "$OUT/install-new.log" 2>&1
+  info "install --install-service exit" "$? $(tr '\n' ' ' < "$OUT/install-new.log" | head -c 300)"
+  for _ in $(seq 1 30); do service_running && break; sleep 2; done
+  sleep 5
 }
 
 mnt="$(mktemp -d)"
@@ -135,10 +146,10 @@ uninstall_jobs
 
 # 2. NeoDesk Desktop alone
 install_app "$NEW_DMG" "NeoDesk Desktop"
-run_install "$NEW_SRC" "NeoDesk Desktop" ""
+install_new "/Applications/NeoDesk Desktop.app/Contents/MacOS/NeoDesk Desktop"
 state "NeoDesk Desktop"
-check "NeoDesk Desktop: the service runs" service_runs "/Applications/NeoDesk Desktop.app"
-check "NeoDesk Desktop: the agent (--server) runs" sh -c "pgrep -fl 'NeoDesk Desktop.app/Contents/MacOS/NeoDesk Desktop --server' | grep -q ."
+check "NeoDesk Desktop: the service runs" service_running
+check "NeoDesk Desktop: the agent runs" agent_running
 # Who may talk to the app's sockets (neodeskapp/neodesk#1143): root may ask
 # the person's --server for its settings, which shows that the question is
 # understood; another program of the same account and another account may not,
@@ -174,23 +185,9 @@ uninstall_jobs
 install_app "$OLD_DMG" "$OLD_NAME"
 run_install "$OLD_SRC" "$OLD_NAME" -
 install_app "$NEW_DMG" "NeoDesk Desktop"
-CLEANUP=""
-if [ "$RENAMED" = yes ]; then
-cat > "$RUNNER_TEMP/cleanup.rs" <<RS
-#[path = "$NEW_SRC/src/platform/macos/renamed_bundle.rs"]
-#[allow(dead_code)]
-mod renamed_bundle;
-fn main() {
-    let started = Some("/Applications/$OLD_NAME.app");
-    let bundles = renamed_bundle::renamed_bundles("NeoDesk Desktop", Some("$OLD_NAME"), started);
-    print!("{}", renamed_bundle::root_cleanup_script(&bundles, "sk.neode.neodesk"));
-}
-RS
-rustc --edition 2021 -o "$RUNNER_TEMP/cleanup" "$RUNNER_TEMP/cleanup.rs" > "$OUT/cleanup-build.log" 2>&1
-CLEANUP="$("$RUNNER_TEMP/cleanup")"
-fi
-info "cleanup text" "$CLEANUP"
-run_install "$NEW_SRC" "NeoDesk Desktop" "$CLEANUP"
+# The install button's own command does the renamed-bundle cleanup itself
+# (install_daemon reads the old daemon plist to find what to remove).
+install_new "/Applications/NeoDesk Desktop.app/Contents/MacOS/NeoDesk Desktop"
 state "update"
 check "update: the plists start NeoDesk Desktop.app" sh -c "grep -q 'NeoDesk Desktop.app' '$DAEMON' && grep -q 'NeoDesk Desktop.app' '$AGENT'"
 if [ "$RENAMED" = yes ]; then
@@ -198,8 +195,8 @@ if [ "$RENAMED" = yes ]; then
   check "update: the old bundle is removed" test ! -e "/Applications/$OLD_NAME.app"
   check "update: no process of the old bundle runs" sh -c "! pgrep -fl '$OLD_NAME.app/Contents/MacOS/' | grep -q ."
 fi
-check "update: the service runs from NeoDesk Desktop.app" service_runs "/Applications/NeoDesk Desktop.app"
-check "update: the agent runs from NeoDesk Desktop.app" sh -c "pgrep -fl 'NeoDesk Desktop.app/Contents/MacOS/NeoDesk Desktop --server' | grep -q ."
+check "update: the service runs" service_running
+check "update: the agent runs" agent_running
 notarised "update: NeoDesk Desktop.app" "/Applications/NeoDesk Desktop.app" "$NEW_DMG"
 uninstall_jobs
 

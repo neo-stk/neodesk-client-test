@@ -44,16 +44,11 @@ AGENT=/Library/LaunchAgents/sk.neode.neodesk_server.plist
 USER_NAME="$(id -un)"
 UID_N="$(id -u)"
 
-filled() { # file, app name: what correct_app_name does (src/platform/macos.rs)
-  python3 - "$1" "$2" <<'PY'
-import sys
-s = open(sys.argv[1], encoding="utf-8").read()
-s = s.replace("com.carriez.rustdesk", "sk.neode.neodesk").replace("rustdesk", sys.argv[2].lower()).replace("RustDesk", sys.argv[2])
-sys.stdout.write(s)
-PY
-}
-# The number of arguments of an install.scpt (on run {a, b, ...}).
-nargs() { sed -n 's/^on run {\(.*\)}.*/\1/p' "$1" | tr ',' '\n' | wc -l | tr -d ' '; }
+# Since 1.7.1 the service runs from a root-owned copy under /Library/
+# Application Support, so the robust "is it running" check is launchctl's
+# own state, as the app's installer and mac_release_update.py use it.
+service_running() { sudo launchctl print system/sk.neode.neodesk_service 2>/dev/null | grep -Eq '^[[:space:]]*state = running'; }
+agent_running() { launchctl print "gui/$UID_N/sk.neode.neodesk_server" 2>/dev/null | grep -Eq '^[[:space:]]*state = running'; }
 bundle_version() { /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist" 2>/dev/null; }
 # Dev build and release candidate have the same bundle version: tell them
 # apart by the binary.
@@ -92,24 +87,18 @@ hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$NEW_DMG" >/dev/null
 ditto "$mnt/NeoDesk Desktop.app" "$APP"
 hdiutil detach "$mnt" -force >/dev/null
 xattr -cr "$APP" || true
-scripts="$NEW_SRC/src/platform/privileges_scripts"
-# install.scpt takes the person's settings folder as a fifth argument, as
-# the app passes it; without it osascript refuses the call and installs
-# nothing.
-args=("$USER_NAME" "")
-if [ "$(nargs "$scripts/install.scpt")" -ge 5 ]; then
-  args+=("$HOME/Library/Preferences/sk.neode.NeoDesk-Desktop")
-fi
-sudo osascript -e "$(filled "$scripts/install.scpt" "NeoDesk Desktop")" \
-  "$(filled "$scripts/daemon.plist" "NeoDesk Desktop")" "$(filled "$scripts/agent.plist" "NeoDesk Desktop")" \
-  "${args[@]}" > "$OUT/install.log" 2>&1
+# Install the dev build's service with the app's own command, as the
+# install button does. Since 1.7.1 the install.scpt arguments changed, so
+# filling and running it by hand no longer installs anything;
+# mac_release_update.py installs the same way. sudo keeps the person's HOME
+# on macOS, so the install still copies the person's settings to root.
+sudo "$BIN" --install-service > "$OUT/install.log" 2>&1
 info "install exit" "$? $(tr '\n' ' ' < "$OUT/install.log" | head -c 300)"
-launchctl bootout "gui/$UID_N/sk.neode.neodesk_server" >/dev/null 2>&1 || true
-launchctl load -w "$AGENT" >/dev/null 2>&1 || true
-sleep 15
+for _ in $(seq 1 30); do service_running && break; sleep 2; done
+sleep 10
 START="$(bundle_build)"
 info "installed bundle version / binary / app version" "$(bundle_version) / $START / $(app_version)"
-check "the service runs" sh -c "pgrep -fl '$APP/Contents/MacOS/service' | grep -q ."
+check "the service runs" service_running
 notarised "the dev build installed with its service" "$APP" "$NEW_DMG"
 set_opt updater-test-marker kept
 
@@ -168,8 +157,8 @@ info "bundle after the wait" "$(bundle_version) / $(bundle_build) / $(app_versio
 check "Beta installs $TARGET by itself" test "$updated" = 1
 if [ "$updated" = 1 ]; then
   check "the app reports $TARGET" test "$(app_version)" = "$TARGET"
-  check "the service runs after the update" sh -c "pgrep -fl '$APP/Contents/MacOS/service' | grep -q ."
-  check "the agent runs after the update" sh -c "pgrep -fl '$APP/Contents/MacOS/NeoDesk Desktop --server' | grep -q ."
+  check "the service runs after the update" service_running
+  check "the agent runs after the update" agent_running
   check "the channel stays Beta" test "$(opt update-channel)" = beta
   check "a setting is kept" test "$(opt updater-test-marker)" = kept
   check "no backup bundle is left" test ! -e "$APP.bak"
