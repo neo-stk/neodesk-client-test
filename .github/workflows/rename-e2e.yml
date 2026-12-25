@@ -1216,7 +1216,7 @@ jobs:
   # (mac_signed_out, neo-stk/neodesk#1283), with the steps of
   # .github/actions/mac-signed-out. look asks macOS and changes nothing on the
   # screen. round takes the Companion of companion_run and the server of
-  # console_server_ref and signs the runner's account out, which may end its
+  # console_server_ref and signs the runner's account out, which ends its
   # job: its results are then on a results/ branch, the one thing it pushes.
   # The results are sealed (mac_signed_out/seal.py).
   mac-signed-out-look:

@@ -10,8 +10,8 @@ E2E_MODE=round  the whole of it: a server, the Companion with its service, an
                 console, and somebody signs in again: another account, or with
                 E2E_WHO=same the one the sessions ran as.
 
-Signing out can end the runner's own program, so the job starts this as a
-daemon (mac_as_daemon.py), which goes on.
+Signing out ends GitHub's runner, so the job starts this as a daemon
+(mac_as_daemon.py), which goes on.
 
 The log names what was looked at. What came out goes, with every other file of
 the run, into results.sealed, which only the holder of the key below reads:
@@ -301,6 +301,9 @@ def sign_out(e):
     # Without this the Mac would sign it in again, and the window asks for a name
     sh("defaults delete /Library/Preferences/com.apple.loginwindow autoLoginUser; mv /etc/kcpassword /etc/kcpassword.away; "
        "defaults write /Library/Preferences/com.apple.loginwindow SHOWFULLNAME -bool true", root=True)
+    import mac_as_daemon
+    said(e, "the programs above the job", None, sh("ps -axo pid,ppid,pgid,user,args | grep -iE 'runner|provision|hosted|[l]oginwindow' | cut -c1-200")[1])
+    mac_as_daemon.pause_runner()
     me = os.getuid()
     tried = []
     for way, line in (("the domain ends", f"launchctl bootout gui/{me}"), ("the login window's process ends", "pkill -9 -x loginwindow"),
