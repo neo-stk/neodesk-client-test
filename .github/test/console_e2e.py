@@ -3543,10 +3543,12 @@ def linux_shells():
 
 
 def linux_terminal_refusals():
-    """How often a --server turned a terminal down for want of a desktop
-    session, by the logs of the person's and the login screen's."""
+    """How often a --server turned a session down itself, by the logs of the
+    person's and the login screen's: a terminal for want of a desktop
+    session, since neodesk-client#408 before it is let in. One the caller
+    leaves is "Reset by the peer"."""
     return int(sh("sudo sh -c 'cat /home/*/.local/share/logs/*/server/*.log /var/lib/lightdm/.local/share/logs/*/server/*.log 2>/dev/null' "
-                  f"| grep -c 'Terminal session-user authorization failed.*{TERMINAL_REFUSED}'")[1].strip().splitlines()[-1] or 0)
+                  f"| grep -cE 'Terminal session-user authorization failed.*{TERMINAL_REFUSED}|Connection closed: End'")[1].strip().splitlines()[-1] or 0)
 
 
 def linux_terminal(device_id, password, test):
@@ -3575,17 +3577,17 @@ def linux_terminals(device_id, password):
     shown, out = desktop_session("greeter")
     check("t: the login screen is the active session", shown, out)
     marked = wait_for(lambda: [line for line in linux_servers() if line.endswith("--logind-session=")], 60, 2)
-    check("t: the service's --server is the login screen's, marked as one", bool(marked), linux_servers())
+    guard("t: the service's --server is the login screen's, marked as one", bool(marked), any(line.startswith("lightdm") for line in linux_servers()), linux_servers())
     time.sleep(15)
-    old = linux_shells()
+    old, before = linux_shells(), linux_terminal_refusals()
     new = lambda: [line for line in linux_shells() if line not in old]  # noqa: E731
     opened = []
 
     def answered():
         opened.extend(new())
-        return linux_terminal_refusals() or opened
+        return linux_terminal_refusals() > before or opened
     linux_terminal(device_id, password, answered)
-    refused = linux_terminal_refusals()
+    refused = linux_terminal_refusals() - before
     guard("t: at the login screen the computer refuses a terminal for want of a desktop session", bool(refused) and not opened, bool(opened), f"refusals {refused}, shells {opened}")
     shown, out = desktop_session("back")
     check("t: the person's session is active again", shown, out)
