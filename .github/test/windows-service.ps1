@@ -361,6 +361,24 @@ Remove-LocalUser $name; Remove-Item "$env:PUBLIC\nd-new.exe" -Force
 Run $env:NEW '--silent-install' | Out-Null
 
 }
+# --- A person who installs with the MSI and upgrades to the new MSI ---
+if ($env:PART -eq 'msi-update') {
+  function Entries { Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue | Where-Object DisplayName -eq $service | ForEach-Object { $_.PSChildName } }
+  Remove-App
+  $p = Start-Process msiexec -ArgumentList "/i `"$env:OLD_MSI`" /qn /norestart" -PassThru -Wait
+  $old = Version
+  Check 'msi update: installed from the old MSI, its service runs' { ($p.ExitCode -eq 0 -or $p.ExitCode -eq 3010) -and (Wait-State $running) } "exit $($p.ExitCode), $old, $(State)"
+  # Or it takes the newest release from GitHub in between
+  & $app --option allow-auto-update N 2>$null | Out-Null
+  $p = Start-Process msiexec -ArgumentList "/i `"$env:NEW_MSI`" /qn /norestart" -PassThru -Wait
+  $reached = Wait-State $running
+  Start-Sleep 12
+  Check 'msi update: the upgrade to the new MSI is installed' { (Version) -eq $new } "exit $($p.ExitCode), was $old, now $(Version)"
+  Check 'msi update: the service runs as before, start type kept' { $reached -and (State) -eq $running } "is '$(State)'"
+  Check 'msi update: one Windows Installer entry, not two' { @(Entries).Count -eq 1 -and (Entries) -like '{*' } "$(Entries)"
+  $p = Start-Process msiexec -ArgumentList "/x $(@(Entries)[0]) /qn /norestart" -PassThru -Wait
+  Check 'msi update: uninstalled, no service left' { (State) -eq 'none' -and -not (Test-Path $app) } "exit $($p.ExitCode), $(State)"
+}
 # --- An update that hangs: the service comes back without the script ---
 if ($env:PART -eq 'hanging') {
   Install-Old 'hanging'; $oldVersion = Version
