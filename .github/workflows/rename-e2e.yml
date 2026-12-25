@@ -922,7 +922,7 @@ jobs:
             if [ "$(uname -m)" = x86_64 ]; then arch=x86_64; fi
             gh run download "${{ inputs.desktop_run }}" -R "$SRC" -n "neodesk-unsigned-macos-$arch" -D run-desktop
           fi
-          if [[ "${{ matrix.part }}" = mac-session || "${{ matrix.part }}" = *-sealing || "${{ matrix.part }}" = linux-login || "${{ matrix.part }}" = linux-session ]]; then
+          if [[ "${{ matrix.part }}" = mac-session || "${{ matrix.part }}" = *-sealing || "${{ matrix.part }}" = linux-login || "${{ matrix.part }}" = linux-session || "${{ matrix.part }}" = linux-checks ]]; then
             exit 0  # The server and the Desktop of desktop_run will do
           fi
           # Their Desktop comes in a step of its own
@@ -1000,7 +1000,7 @@ jobs:
             ls kx-new | head -20; ls kx-old
           fi
       - name: The Desktop of desktop_run on Linux, in a signed-in session
-        if: matrix.part == 'linux-desktop' || matrix.part == 'linux-desktop-audit' || matrix.part == 'linux-sealing' || matrix.part == 'linux-login' || matrix.part == 'linux-session'
+        if: matrix.part == 'linux-desktop' || matrix.part == 'linux-desktop-audit' || matrix.part == 'linux-sealing' || matrix.part == 'linux-login' || matrix.part == 'linux-session' || matrix.part == 'linux-checks'
         run: |
           set -euo pipefail
           if [ "${{ startsWith(matrix.mode, 'old') }}" = true ]; then  # with the released version, to tell the app's fault from the test's
@@ -1008,6 +1008,7 @@ jobs:
           else
             gh run download "${{ inputs.desktop_run }}" -R "$SRC" -p "neodesk-*-x86_64.deb" -D run-desktop
           fi
+          if [ "${{ endsWith(matrix.mode, 'waiting') }}" = true ]; then gh release download desktop-v1.6.0 -R "$SRC" -D run-caller -p "neodesk-*-linux-x86_64.deb"; fi
           find run-desktop -type f
       - name: NeoDesk Headless of desktop_run, for the rules, Wazuh and response parts
         if: (endsWith(matrix.part, '-rules') || endsWith(matrix.part, '-wazuh') || endsWith(matrix.part, '-response')) && matrix.part != 'win-desktop-wazuh' && !startsWith(matrix.part, 'mac-')
@@ -1060,7 +1061,7 @@ jobs:
       # Their server has no stand-in for GitHub that would hold the apps'
       # published releases back
       - name: Keep the published releases out of reach
-        if: endsWith(matrix.part, '-sealing') || matrix.part == 'linux-login' || matrix.part == 'linux-session' || matrix.part == 'mac-session'
+        if: endsWith(matrix.part, '-sealing') || matrix.part == 'linux-login' || matrix.part == 'linux-session' || matrix.part == 'linux-checks' || matrix.part == 'mac-session'
         shell: bash
         run: bash .github/test/published-releases.sh block
       - name: Console test

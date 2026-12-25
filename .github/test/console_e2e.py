@@ -118,6 +118,10 @@ main (test repo only). One part per job:
                    the checks from the switch on fail, as they must (about
                    33 minutes, the failing checks wait out their time)
 
+linux-checks       one thing of NeoDesk Desktop on Linux per job, E2E_MODE
+                   sockets, login, waiting or channels (linux_checks.py,
+                   neo-stk/neodesk#1143); old-<mode> with old_desktop
+                   desktop-v1.6.0 shows that its checks can fail
 mac-audit, linux-desktop-audit
                    the device audit file written by the root service for the
                    sessions of the person's session host, with Desktop of
@@ -3518,7 +3522,9 @@ def linux_sockets():
     cases += [(account, path, "refused") for path in service for account in (LINUX_PERSON, "nobody")]
     for account, path, want in cases:
         got = probe(account, path)
-        check(f"s: another program as {account} at {path} is {want}", got == want, got)
+        # The person's own account is the one the program decides for
+        test = guard if (account, path) == (LINUX_PERSON, main) else lambda name, ok, _, detail: check(name, ok, detail)
+        test(f"s: another program as {account} at {path} is {want}", got == want, got == "answered", got)
     shutil.rmtree(folder)
     info("s: what the app logged", [line[-260:] for line in sh(
         f"sudo grep -rhE 'Rejected ' '/home/{LINUX_PERSON}/.local/share/logs' /root/.local/share/logs 2>/dev/null")[1].splitlines()][-8:])
@@ -3556,6 +3562,44 @@ def linux_terminal(device_id, password, test):
     finally:
         sh("sudo pkill -f '^/usr/share/neodesk/neodesk --terminal'; true")
         caller.wait(30)
+
+
+def linux_terminals(device_id, password):
+    """t: a terminal opens as the person in their session, and none opens at
+    the login screen."""
+    shells = linux_terminal(device_id, password, linux_shells) or []
+    check("t: in the person's session a terminal opens a shell as the person", bool(shells) and all(line.startswith(LINUX_PERSON) for line in shells), shells)
+    closed = wait_for(lambda: not linux_shells(), 60, 2)
+    info("t: the shell ends with its caller", f"{bool(closed)} {linux_shells()}")
+    check("t: no terminal was refused there", linux_terminal_refusals() == 0, linux_terminal_refusals())
+    shown, out = desktop_session("greeter")
+    check("t: the login screen is the active session", shown, out)
+    marked = wait_for(lambda: [line for line in linux_servers() if line.endswith("--logind-session=")], 60, 2)
+    check("t: the service's --server is the login screen's, marked as one", bool(marked), linux_servers())
+    time.sleep(15)
+    old = linux_shells()
+    new = lambda: [line for line in linux_shells() if line not in old]  # noqa: E731
+    opened = []
+
+    def answered():
+        opened.extend(new())
+        return linux_terminal_refusals() or opened
+    linux_terminal(device_id, password, answered)
+    refused = linux_terminal_refusals()
+    guard("t: at the login screen the computer refuses a terminal for want of a desktop session", bool(refused) and not opened, bool(opened), f"refusals {refused}, shells {opened}")
+    shown, out = desktop_session("back")
+    check("t: the person's session is active again", shown, out)
+    again = wait_for(lambda: [line for line in linux_servers() if line.startswith(LINUX_PERSON) and "--logind-session" not in line], 60, 2)
+    check("t: the service starts the person's --server again", bool(again), linux_servers())
+
+
+def guard(name, ok, opposite, detail=""):
+    """A check of something the released version before it doesn't do: a run
+    with that version (E2E_MODE old-...) has to see the opposite, so the
+    check is known to tell the difference."""
+    if MODE.startswith("old-"):
+        return check(f"{name}: not in the version before", opposite and not ok, detail)
+    return check(name, ok, detail)
 
 
 def build_under_test(version):
@@ -3618,24 +3662,7 @@ def linux_desktop(c):
         if not held:
             set_password(f"Nd-e2e-{random.randrange(10**6, 10**7)}")
         password = held["password"]
-        shells = linux_terminal(device_id, password, linux_shells) or []
-        check("t: in the person's session a terminal opens a shell as the person", bool(shells) and all(line.startswith(LINUX_PERSON) for line in shells), shells)
-        closed = wait_for(lambda: not linux_shells(), 60, 2)
-        info("t: the shell ends with its caller", f"{bool(closed)} {linux_shells()}")
-        check("t: no terminal was refused there", linux_terminal_refusals() == 0, linux_terminal_refusals())
-        shown, out = desktop_session("greeter")
-        check("t: the login screen is the active session", shown, out)
-        marked = wait_for(lambda: [line for line in linux_servers() if line.endswith("--logind-session=")], 60, 2)
-        check("t: the service's --server is the login screen's, marked as one", bool(marked), linux_servers())
-        time.sleep(15)
-        old = linux_shells()
-        refused = linux_terminal(device_id, password, linux_terminal_refusals)
-        opened = [line for line in linux_shells() if line not in old]
-        check("t: at the login screen the computer refuses a terminal for want of a desktop session", bool(refused) and not opened, f"refusals {refused}, shells {opened}")
-        shown, out = desktop_session("back")
-        check("t: the person's session is active again", shown, out)
-        again = wait_for(lambda: [line for line in linux_servers() if line.startswith(LINUX_PERSON) and "--logind-session" not in line], 60, 2)
-        check("t: the service starts the person's --server again", bool(again), linux_servers())
+        linux_terminals(device_id, password)
 
 
 def set_server_by_cli(set_option):
@@ -8609,7 +8636,7 @@ def main():
             keep_app_logs()
             server.stop()
         return summary()
-    if PART in ("linux-sealing", "linux-login", "linux-session", "win-sealing"):
+    if PART in ("linux-sealing", "linux-login", "linux-session", "linux-checks", "win-sealing"):
         server = Server(new_binary, "new")
         server.start()
         try:
@@ -8626,6 +8653,9 @@ def main():
                 if device_id and PART == "linux-sealing":
                     import sealing
                     sealing.main(sys.modules[__name__], c, device_id, lambda name, value: linux_app("--option", name, value), lambda value: linux_app("--password", value))
+                elif device_id and PART == "linux-checks":
+                    import linux_checks
+                    linux_checks.main(sys.modules[__name__], c, device_id, MODE.removeprefix("old-"))
                 elif device_id:
                     import session_window
                     import signin_screen
