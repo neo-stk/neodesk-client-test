@@ -65,7 +65,7 @@ def build(e):
     sh(f"chown {os.getuid()} {SHARED}", root=True)
     good = True
     for name, line in {
-        "probe": f"clang -O1 -Wno-deprecated-declarations -framework ApplicationServices -lbsm -o {SHARED}/probe {HERE}/probe.c",
+        "probe": f"clang -O1 -Wno-deprecated-declarations -framework ApplicationServices -framework SystemConfiguration -lbsm -o {SHARED}/probe {HERE}/probe.c",
         # The same program, which nothing is allowed. The images allow /bin/bash
         # everything, so no shell may be the one that answers
         "plain": f"cp {SHARED}/probe {SHARED}/plain",
@@ -115,6 +115,7 @@ def console_state():
     return {
         "console": sh("stat -f '%Su %u' /dev/console")[1],
         "scutil": sh("echo 'show State:/Users/ConsoleUser' | scutil")[1],
+        "console user": sh(f"{SHARED}/probe console", root=True)[1],
         "who": who,
         "ioreg": sh("ioreg -n Root -d1")[1][:20000],
         "launchctl": {name: domain(name) for name in names if sh(f"id -u {name}")[0] == 0},
@@ -378,6 +379,35 @@ def log_lines(e):
     """The app's and the service's own words about it."""
     return [line.strip()[-300:] for line in sh("cat /var/root/Library/Logs/NeoDesk*/*service* /var/root/Library/Logs/NeoDesk*/*/*.log /var/root/Library/Logs/NeoDesk*/*.log 2>/dev/null", root=True)[1].splitlines()
             if "signed out" in line][-60:]
+
+
+def window(e, c):
+    """A released app at the login window: whose it is there, what macOS tells
+    it, and that it opens nothing."""
+    import sys
+
+    import mac_root
+    e.sys = sys
+    if not build(e):
+        return
+    accounts(e)
+    device_id = mac_root.install(e, c, "a")
+    if not device_id:
+        return
+    said(e, "the app", None, sh(f"/usr/libexec/PlistBuddy -c 'Print :NDVersion' '{e.MAC_APP}/Contents/Info.plist'; sw_vers")[1])
+    said(e, "while somebody is signed in", None, console_state())
+    if not sign_out(e):
+        return
+    e.wait_for(lambda: sh("pgrep -f 'Companion --server'", root=True)[1] and e.online(device_id, 10), 120, 5)
+    servers = sh("ps -axo pid=,ppid=,user=,ruser=,args= | grep -- '[-]-server$'")[1]
+    said(e, "whose the app is at the login window", bool(servers) and all(line.split()[2] == "root" for line in servers.splitlines()), servers)
+    said(e, "what macOS says there", None, console_state())
+    for label, more in (("w1-terminal", ()), ("w2-files", ("files",))):
+        asked = Terminal(e, device_id, label, *more, seconds=60)
+        time.sleep(25)
+        state = asked.close()
+        said(e, f"{label} opens nothing", not state.get("open"), state)
+    said(e, "what the app wrote", None, sh("cat /var/root/Library/Logs/NeoDesk*/server/*.log | tail -80", root=True)[1])
 
 
 def round_(e, c):

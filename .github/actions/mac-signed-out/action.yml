@@ -10,7 +10,7 @@ inputs:
     description: The runner's name, for the artifact's
     required: true
   who:
-    description: "round: who signs in at the end, another account or the same as the sessions'"
+    description: "round: who signs in at the end, another account or the same as the sessions'; nobody only asks a released app (companion-run companion-v*) at the login window"
     default: another
   source-repo:
     description: The repository of the app
@@ -56,8 +56,15 @@ runs:
         gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n neodesk-console-server-darwin -D server-new
         chmod +x "server-new/neodesk-server-darwin-$go"
         # A test build and a release run name their artifacts differently
-        gh run download "$COMPANION_RUN" -R "$SOURCE" -D run-companion-mac \
-          -p "neodesk-companion-*-macos-$arch" -p "neodesk-unsigned-macos-$arch"
+        case "$COMPANION_RUN" in
+          companion-v*)
+            label=arm64
+            if [ "$arch" = x86_64 ]; then label=x64; fi
+            gh release download "$COMPANION_RUN" -R "$SOURCE" -D run-companion-mac -p "*macOS-$label.dmg" ;;
+          *)
+            gh run download "$COMPANION_RUN" -R "$SOURCE" -D run-companion-mac \
+              -p "neodesk-companion-*-macos-$arch" -p "neodesk-unsigned-macos-$arch" ;;
+        esac
         find run-companion-mac -type f
         test "$(find run-companion-mac -name '*.dmg' | wc -l)" -eq 1
         bash .github/test/published-releases.sh block

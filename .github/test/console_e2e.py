@@ -8598,7 +8598,7 @@ def host_part(new_binary):
             import mac_copy
             mac_copy.main_part(sys.modules[__name__], c)
         elif PART == "mac-signed-out":
-            mac_signed_out.round_(sys.modules[__name__], c)
+            (mac_signed_out.window if os.environ.get("E2E_WHO") == "nobody" else mac_signed_out.round_)(sys.modules[__name__], c)
         elif PART.startswith("mac-root"):
             import mac_root
             mac_root.main_part(sys.modules[__name__], c, PART)

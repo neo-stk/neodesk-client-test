@@ -10,8 +10,10 @@
  *   probe run ...                starts ... and waits, as a shell would
  *   probe allowed                what the privacy settings allow this program
  *   probe responsible <pid>      who answers for pid
+ *   probe console                who is at the screen, as macOS tells the app
  */
 #include <ApplicationServices/ApplicationServices.h>
+#include <SystemConfiguration/SystemConfiguration.h>
 #include <bsm/audit.h>
 #include <dlfcn.h>
 #include <errno.h>
@@ -115,6 +117,15 @@ int main(int argc, char **argv) {
     if (!strcmp(what, "allowed")) {
         printf("screen %d, keys %d, accessibility %d\n", CGPreflightScreenCaptureAccess(), CGPreflightPostEventAccess(), AXIsProcessTrusted());
         return 0;
+    }
+    if (!strcmp(what, "console")) {
+        uid_t uid = 0;
+        gid_t gid = 0;
+        char text[256] = "";
+        CFStringRef name = SCDynamicStoreCopyConsoleUser(NULL, &uid, &gid);
+        if (!name) return printf("nobody\n"), 0;
+        CFStringGetCString(name, text, sizeof text, kCFStringEncodingUTF8);
+        return printf("\"%s\" user %u group %u\n", text, uid, gid), 0;
     }
     if (!strcmp(what, "responsible") && argc > 2) {
         pid_t (*of)(pid_t) = dlsym(RTLD_DEFAULT, "responsibility_get_pid_responsible_for_pid");
