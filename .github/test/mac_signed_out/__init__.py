@@ -363,6 +363,16 @@ launchctl managername
 {shared}/probe reach
 echo nd-e2e-clip | pbcopy; echo "pbcopy $?"; echo "clipboard: $(pbpaste)"
 osascript -e 'display dialog "nd-e2e" giving up after 3'; echo "a window: $?"
+# A job of launchd's, in the domain of this program and in the login window's:
+# whether it starts, and as whom
+o={shared}/out/job-$$; rm -f "$o"
+launchctl submit -l nd-e2e-job-$$ -- /bin/sh -c "id > $o.own; launchctl managername >> $o.own; sleep 20"; echo "a job in its own domain: $?"
+printf '<plist version="1.0"><dict><key>Label</key><string>nd-e2e-window-%s</string><key>RunAtLoad</key><true/><key>LimitLoadToSessionType</key><string>LoginWindow</string><key>ProgramArguments</key><array><string>/bin/sh</string><string>-c</string><string>%s</string></array></dict></plist>' $$ "id &gt; $o.window; sleep 20" > "$o.plist"
+window=$(ioreg -n Root -d1 | grep -o 'kCGSSessionAuditIDKey"=[0-9]*' | head -1 | cut -d= -f2)
+launchctl bootstrap login/$window "$o.plist"; echo "a job in the login window's domain: $?"
+sleep 4; for f in own window; do echo "$f: $(cat $o.$f 2>&1 | tr '\\n' ' ')"; done
+launchctl remove nd-e2e-job-$$; echo "remove: $?"
+app=$(pgrep -f 'Companion --server' | head -1); launchctl print pid/${{app:-0}} 2>&1 | head -3
 """
 
 
