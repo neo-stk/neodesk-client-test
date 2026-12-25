@@ -1,0 +1,97 @@
+# The steps of the jobs mac-signed-out-look and mac-signed-out-round of
+# rename-e2e.yml. They are two jobs because only the round may push.
+name: Terminal and files on a Mac nobody is signed in on
+description: Runs .github/test/mac_signed_out as a daemon and uploads its sealed results.
+inputs:
+  mode:
+    description: look or round
+    required: true
+  mac:
+    description: The runner's name, for the artifact's
+    required: true
+  who:
+    description: "round: who signs in at the end, another account or the same as the sessions'; nobody only asks a released app (companion-run companion-v*) at the login window"
+    default: another
+  source-repo:
+    description: The repository of the app
+    required: true
+  client-ref:
+    description: The branch, tag or commit whose code for the end of a session look tries
+    required: true
+  companion-run:
+    description: "round: a run of test-build.yml (app=companion) or of the Companion release workflow"
+    default: ""
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@v5
+      with:
+        repository: ${{ inputs.source-repo }}
+        ref: ${{ inputs.client-ref }}
+        path: client
+        sparse-checkout: src/platform/macos
+        persist-credentials: false
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+    - name: What both modes need
+      shell: bash
+      run: |
+        set -euo pipefail
+        for file in session_mark console_lock sign_in_allowed; do
+          cp "client/src/platform/macos/$file.rs" .github/test/mac_signed_out/
+        done
+        python -m pip install --quiet cryptography playwright
+    - name: Fetch the server and the Companion
+      if: inputs.mode == 'round'
+      shell: bash
+      env:
+        SOURCE: ${{ inputs.source-repo }}
+        COMPANION_RUN: ${{ inputs.companion-run }}
+      run: |
+        set -euo pipefail
+        python -m playwright install chromium >/dev/null
+        go=arm64 arch=aarch64
+        if [ "$(uname -m)" = x86_64 ]; then go=amd64 arch=x86_64; fi
+        gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n neodesk-console-server-darwin -D server-new
+        chmod +x "server-new/neodesk-server-darwin-$go"
+        # A test build and a release run name their artifacts differently
+        case "$COMPANION_RUN" in
+          companion-v*)
+            label=arm64
+            if [ "$arch" = x86_64 ]; then label=x64; fi
+            gh release download "$COMPANION_RUN" -R "$SOURCE" -D run-companion-mac -p "*macOS-$label.dmg" ;;
+          *)
+            gh run download "$COMPANION_RUN" -R "$SOURCE" -D run-companion-mac \
+              -p "neodesk-companion-*-macos-$arch" -p "neodesk-unsigned-macos-$arch" ;;
+        esac
+        find run-companion-mac -type f
+        test "$(find run-companion-mac -name '*.dmg' | wc -l)" -eq 1
+        bash .github/test/published-releases.sh block
+    - name: The test, as a daemon
+      shell: bash
+      env:
+        E2E_PART: mac-signed-out
+        E2E_MODE: ${{ inputs.mode }}
+        E2E_WHO: ${{ inputs.who }}
+        E2E_REPO: ${{ inputs.source-repo }}
+        E2E_BUILDS: runs
+        PYTHONUTF8: "1"
+        PYTHONDONTWRITEBYTECODE: "1"
+      run: |
+        export RELEASES="$PWD/releases" SERVER_NEW=none
+        if [ "$E2E_MODE" = round ]; then
+          SERVER_NEW="$(ls "$PWD"/server-new/neodesk-server-darwin-"$([ "$(uname -m)" = x86_64 ] && echo amd64 || echo arm64)")"
+        fi
+        python .github/test/mac_as_daemon.py "$PWD/out" "$(command -v python)" .github/test/console_e2e.py
+    - name: Put the hosts file back
+      if: always() && inputs.mode == 'round'
+      shell: bash
+      run: bash .github/test/published-releases.sh allow
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: mac-signed-out-${{ inputs.mode }}-${{ inputs.mac }}-${{ inputs.who }}
+        path: |
+          out/results.txt
+          out/results.sealed
