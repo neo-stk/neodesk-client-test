@@ -114,6 +114,7 @@ def console_state():
     names = sorted({line.split()[0] for line in who.splitlines() if line.split()} | {"runner", OPS, PERSON})
     return {
         "console": sh("stat -f '%Su %u' /dev/console")[1],
+        "scutil": sh("echo 'show State:/Users/ConsoleUser' | scutil")[1],
         "who": who,
         "ioreg": sh("ioreg -n Root -d1")[1][:20000],
         "launchctl": {name: domain(name) for name in names if sh(f"id -u {name}")[0] == 0},
@@ -493,7 +494,7 @@ def round_(e, c):
         said(e, "a new one is refused then", None, three.close())
     two.close()
     said(e, "what the app and the service wrote", None, log_lines(e))
-    said(e, "the server's audit log", None, c.json("GET", "/api/audit?limit=40")[1])
+    said(e, "the server's audit log", None, c.json("GET", "/api/settings/audit?limit=60")[1])
 
 
 def desktop_of(name):
@@ -530,10 +531,13 @@ def sign_in_again(e, name, password):
     A runner has no person, so what works here isn't known before."""
     allow(e, f"{SHARED}/typist", 1)
     near = sh(AT_WINDOW, root=True)[1]
-    sh(f"launchctl bsexec {near} /usr/sbin/screencapture -x {SHARED}/out/login-window.png", 30, root=True)
-    tried = [["typed", *sh(f"launchctl bsexec {near} {SHARED}/typist {name} '{password}'", 60, root=True)]]
+    # In the login window's session, and each answering for itself: the
+    # permission is the typist's, not of what started this
+    allow(e, f"{SHARED}/plain", 1)
+    picture = lambda file: sh(f"launchctl bsexec {near} {SHARED}/probe own {SHARED}/plain run /usr/sbin/screencapture -x {SHARED}/out/{file}.png", 30, root=True)  # noqa: E731
+    tried = [["picture", *picture("login-window")], ["typed", *sh(f"launchctl bsexec {near} {SHARED}/probe own {SHARED}/typist {name} '{password}'", 60, root=True)]]
     if not e.wait_for(lambda: signed_in_as(name), 40, 0.5):
-        sh(f"launchctl bsexec {near} /usr/sbin/screencapture -x {SHARED}/out/login-window-after.png", 30, root=True)
+        tried.append(["picture", *picture("login-window-after")])
         key = [125, 137, 82, 35, 210, 188, 221, 234, 163, 185, 31]
         text = password.encode() + b"\0" * (12 - len(password) % 12)
         (e.WORK / "kc").write_bytes(bytes(b ^ key[i % 11] for i, b in enumerate(text)))
@@ -549,7 +553,8 @@ def sign_in_again(e, name, password):
 def finish(e):
     """Everything of the run in one sealed file, and nothing beside it but the
     log's own lines."""
-    sh(f"cp -R {SHARED}/out '{e.OUT}/shared'; chown -R {os.getuid()} '{e.OUT}'", 60, root=True)
+    kept = sh(f"mkdir -p '{e.OUT}/shared' && cp -R {SHARED}/out/. '{e.OUT}/shared/'; ls -la {SHARED}/out; chown -R {os.getuid()} '{e.OUT}'", 60, root=True)
+    said(e, "the files of the run", kept[0] == 0, kept[1])
     seal.write(e.OUT, FOUND, everything=True)
     for path in list(e.OUT.iterdir()):
         if path.name not in ("results.txt", "results.sealed"):
