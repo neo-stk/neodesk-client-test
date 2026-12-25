@@ -17,7 +17,7 @@ function Wait-Running { for ($i = 0; $i -lt 120 -and (Service) -ne 'Running'; $i
 function While-Stopped([scriptblock]$change) { Stop-Service $service -Force -ErrorAction SilentlyContinue; End-App; End-App; & $change; Start-Service $service; Wait-Running }
 function Write-Text($file, $text) { [IO.File]::WriteAllText($file, $text) }
 function Holds($folder) {
-  $found = foreach ($f in "$service.toml", "${service}2.toml") { if (Test-Path "$folder\$f") { Select-String -LiteralPath "$folder\$f" -Pattern '^(password|2fa|unlock_pin) = [''"].+' | ForEach-Object { $_.Matches[0].Groups[1].Value } } }
+  $found = foreach ($f in "$service.toml", "${service}2.toml") { if (Test-Path "$folder\$f") { Select-String -LiteralPath "$folder\$f" -Pattern '^(password|2fa|unlock_pin) = [''"][^''"]' | ForEach-Object { $_.Matches[0].Groups[1].Value } } }
   if ($found) { ($found | Sort-Object -Unique) -join ' ' } else { 'nothing' }
 }
 function Ui { $o = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $ui @args 2>&1; ($o | Out-String).Trim() }
