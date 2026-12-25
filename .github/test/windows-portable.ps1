@@ -45,6 +45,8 @@ New-Item -ItemType Directory -Force -Path $dir | Out-Null
 $copy = Join-Path $dir $exe.Name
 Copy-Item $exe.FullName $copy
 if ($env:MODE -eq 'quick') { $env:NEODESK_QUICK_SUPPORT = '1' }
+# Both are there only because of the app: what the two checks below look for
+Check 'before the app starts there is no helper and no word of one' { -not (Helper) -and -not (Log-Lines 'Got portable service ipc connection') }
 $app = Start-Process $copy -PassThru
 Remove-Item Env:NEODESK_QUICK_SUPPORT -ErrorAction SilentlyContinue
 $deadline = (Get-Date).AddSeconds(120)
