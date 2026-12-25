@@ -37,7 +37,7 @@ on:
         description: "NeoDesk server release the apps join"
         default: v3.6.0
       jobs:
-        description: "Jobs to run: macos windows linux tests updater mac-release-update installer lock lock-mac portable-win pair; mesh: an unmodified MeshCentral agent on Windows with the server of console_server_ref; updater-release: updater, starting from the released old_desktop"
+        description: "Jobs to run: macos windows linux tests updater mac-release-update installer lock lock-mac portable-win display-record pair; mesh: an unmodified MeshCentral agent on Windows with the server of console_server_ref; updater-release: updater, starting from the released old_desktop"
         default: "macos windows linux tests"
       firewall_headless_run:
         description: "installer: Headless artifact run for the firewall cases. When set, exercise firewall rules for all three apps using the supplied installer builds."
@@ -70,7 +70,7 @@ on:
         description: "pair: the Desktop release run with the Linux build, when desktop_run has only the Windows one"
         default: ""
       pair_parts:
-        description: "pair: what to check, of sessions, displays, files, signin and tunnels (password: of them only the changed password); service: NeoDesk Headless on Windows, alone; autologin-old: auto login with old_desktop on both sides"
+        description: "pair: what to check, of sessions, displays, files, signin and tunnels (password: of them only the changed password); service: NeoDesk Headless on Windows, alone; autologin-old: auto login with old_desktop on both sides; waiting: a call the person on Windows hasn't answered yet, with old_desktop desktop-v1.6.0"
         default: "sessions displays files signin"
       kx_old_desktop:
         description: "console, win-desktop: a released Desktop (e.g. desktop-v1.6.0-rc.3) for sessions between it and desktop_run in both directions, with the key exchange version each ran (empty: skipped)"
@@ -1288,6 +1288,46 @@ jobs:
           name: portable-windows-${{ matrix.mode }}
           path: out
 
+  # The note privacy mode 2 leaves about the display settings it changed
+  # (windows-display-record.ps1), with the build and with 1.6.0
+  display-record:
+    if: contains(inputs.jobs, 'display-record')
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [new, old]
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: .github/test
+      - name: Fetch the build
+        shell: bash
+        run: |
+          if [ "${{ matrix.mode }}" = old ]; then gh release download desktop-v1.6.0 -R "$SRC" -D win -p "neodesk-*-windows-x86_64.exe"
+          else gh run download "${{ inputs.desktop_run }}" -R "$SRC" -n neodesk-windows-installers-x86_64 -D win; fi
+          cp "$(find win -name '*.exe' | grep -v portable | head -1)" setup.exe
+      - name: Keep the published releases out of reach
+        shell: bash
+        run: bash .github/test/published-releases.sh block
+      - name: Notes about display settings
+        shell: powershell
+        env:
+          SETUP: ${{ github.workspace }}\setup.exe
+          MODE: ${{ matrix.mode }}
+          OUT: ${{ github.workspace }}\out
+        run: ./.github/test/windows-display-record.ps1
+      - name: Put the hosts file back
+        if: always()
+        shell: bash
+        run: bash .github/test/published-releases.sh allow
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: display-record-${{ matrix.mode }}
+          path: out
+
   # NeoDesk Headless in a Windows Server Core container (platform-core.ps1).
   # desktop_run is here a run of neodesk-headless.yml.
   platform-core:
@@ -1342,7 +1382,7 @@ jobs:
       matrix:
         # With the part autologin-old the released version on both sides, to
         # tell the app's fault from the test's
-        include: ${{ fromJSON(contains(inputs.pair_parts, 'autologin-old') && '[{"windows":"old","linux":"old"}]' || inputs.pair_parts == 'service' && '[{"windows":"new","linux":"new"}]' || '[{"windows":"new","linux":"new"},{"windows":"new","linux":"old"},{"windows":"old","linux":"new"}]') }}
+        include: ${{ fromJSON(contains(inputs.pair_parts, 'autologin-old') && '[{"windows":"old","linux":"old"}]' || inputs.pair_parts == 'waiting' && '[{"windows":"new","linux":"old"},{"windows":"old","linux":"old"}]' || inputs.pair_parts == 'service' && '[{"windows":"new","linux":"new"}]' || '[{"windows":"new","linux":"new"},{"windows":"new","linux":"old"},{"windows":"old","linux":"new"}]') }}
     name: pair Windows ${{ matrix.windows }}, Linux ${{ matrix.linux }}
     runs-on: windows-2025
     timeout-minutes: 60
