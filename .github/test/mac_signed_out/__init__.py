@@ -172,6 +172,8 @@ def disabled_accounts(e):
     app has to refuse it in all of them, and to take it before and after."""
     built = sh(f"clang -O1 -framework CoreFoundation -framework OpenDirectory -o {SHARED}/allowed {HERE}/allowed.c", 120)
     said(e, "the question to the directory service is built", built[0] == 0, built[1])
+    app = sh(f"rustc --edition 2021 -O -o {SHARED}/may_sign_in {HERE}/may_sign_in.rs", 120)
+    said(e, "the app's own question is built", app[0] == 0, app[1])
     sh(f"sysadminctl -addUser {GONE} -fullName {GONE} -password 'Nd-{random.randrange(10**9, 10**10)}-x' -home /Users/{GONE}", 120, root=True)
     expired = ('<dict><key>policyCategoryAuthentication</key><array><dict><key>policyIdentifier</key><string>nd-e2e</string><key>policyContent</key>'
                "<string>policyAttributeCurrentTime &lt; 1</string></dict></array></dict>")
@@ -185,7 +187,9 @@ def disabled_accounts(e):
         "not expired again": f"pwpolicy -u {GONE} -clearaccountpolicies",
         "without a password": f"dscl . -delete /Users/{GONE} AuthenticationAuthority",
     }
+    shut_out = {"disabled", "with the old mark", "expired", "nd-no-such-account"}
     asks = {
+        "app": f"{SHARED}/may_sign_in {GONE}",
         "directory": f"{SHARED}/allowed {GONE}",
         "pwpolicy": f"pwpolicy -u {GONE} -authentication-allowed",
         "authority": f"dscl /Search -read /Users/{GONE} AuthenticationAuthority | tr ' ' '\\n' | cut -c1-40",
@@ -197,8 +201,10 @@ def disabled_accounts(e):
         done = sh(line, 30, root=True)
         found[way] = {"done": done, **{ask: sh(question, 30, root=True) for ask, question in asks.items()}}
     for name in ("root", "nobody", OPS, "nd-no-such-account"):
-        found[name] = {ask: sh(asks[ask].replace(GONE, name), 30, root=True) for ask in ("directory", "pwpolicy")}
+        found[name] = {ask: sh(asks[ask].replace(GONE, name), 30, root=True) for ask in ("app", "directory", "pwpolicy")}
     said(e, "how macOS shuts an account out", None, found)
+    answers = {way: (answer["app"][0] == 0) == (way not in shut_out) for way, answer in found.items()}
+    said(e, "the app tells every account that is shut out", app[0] == 0 and all(answers.values()), answers)
 
 
 def look(e):

@@ -38,7 +38,9 @@ runs:
       shell: bash
       run: |
         set -euo pipefail
-        cp client/src/platform/macos/session_mark.rs client/src/platform/macos/console_lock.rs .github/test/mac_signed_out/
+        for file in session_mark console_lock sign_in_allowed; do
+          cp "client/src/platform/macos/$file.rs" .github/test/mac_signed_out/
+        done
         python -m pip install --quiet cryptography playwright
     - name: Fetch the server and the Companion
       if: inputs.mode == 'round'
