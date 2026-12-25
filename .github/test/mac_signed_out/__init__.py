@@ -399,7 +399,7 @@ def window(e, c):
     if not sign_out(e):
         return
     e.wait_for(lambda: sh("pgrep -f 'Companion --server'", root=True)[1] and e.online(device_id, 10), 120, 5)
-    servers = sh("ps -axo pid=,ppid=,user=,ruser=,args= | grep -- '[-]-server$'")[1]
+    servers = sh("ps -axo pid=,ppid=,user=,ruser=,args= | grep 'Companion [-]-server$'")[1]
     said(e, "whose the app is at the login window", bool(servers) and all(line.split()[2] == "root" for line in servers.splitlines()), servers)
     said(e, "what macOS says there", None, console_state())
     for label, more in (("w1-terminal", ()), ("w2-files", ("files",))):
