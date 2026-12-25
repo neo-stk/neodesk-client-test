@@ -46,6 +46,10 @@ switch ($a) {
     if ($p2) { powershell.exe -NoProfile -File $PSCommandPath shot $p2 }
     $win.Quit() }
   'shot' { $b = [Windows.Forms.SystemInformation]::VirtualScreen; $m = New-Object Drawing.Bitmap $b.Width, $b.Height; $g = [Drawing.Graphics]::FromImage($m); $g.CopyFromScreen($b.Left, $b.Top, 0, 0, $m.Size); $m.Save($p1, [Drawing.Imaging.ImageFormat]::Png) }
+  'press' { # the mouse at a place on the screen
+    Add-Type -Namespace Nd -Name Mouse -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e);'
+    [Nd.Mouse]::SetCursorPos([int]$p1, [int]$p2) | Out-Null; Start-Sleep -Milliseconds 300
+    [Nd.Mouse]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 80; [Nd.Mouse]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero) }
   'start' { Start-Process -FilePath $app -ArgumentList "--$p1" }
   'kill' { Get-CimInstance Win32_Process -Filter "Name='neodesk.exe'" | Where-Object { $_.CommandLine -match $p1 } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force } }
   'opt' { & $app --option $p1 $p2 | Out-Null; "$p1=$(& $app --option $p1 | Select-Object -Last 1)" }

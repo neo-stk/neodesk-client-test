@@ -19,7 +19,10 @@ $p = Start-Process $env:SETUP -ArgumentList '--silent-install' -PassThru; $p.Wai
 function Server { Get-CimInstance Win32_Process -Filter "Name='neodesk.exe'" | Where-Object { $_.CommandLine -match '--server' } }
 function Wait-Server { for ($i = 0; $i -lt 60 -and -not (Server); $i++) { Start-Sleep 1 }; Start-Sleep 8; [bool](Server) }
 Check 'the app is installed and its server runs' (Wait-Server) (& $app --version | Select-Object -Last 1)
-$settings = Get-ChildItem "$env:SystemRoot\ServiceProfiles\LocalService\AppData\Roaming" -Recurse -Filter "$service*2.toml" -ErrorAction SilentlyContinue | Select-Object -First 1
+$homes = "$env:ProgramData\$service", "$env:SystemRoot\ServiceProfiles\LocalService\AppData\Roaming\$service"
+$found = @(Get-ChildItem $homes -Recurse -Force -Filter "${service}2.toml" -ErrorAction SilentlyContinue)
+Record INFO 'settings files' (($found | ForEach-Object { "$($_.FullName) $($_.LastWriteTime)" }) -join ', ')
+$settings = $found | Select-Object -First 1
 Check "the service's settings are there" $settings $settings.FullName
 
 $display = 'SYSTEM\CurrentControlSet\Control\GraphicsDrivers\Connectivity\NDE2E0001_00_07E8_D4'
@@ -58,6 +61,6 @@ Guard "a settings command can't leave such a note" (-not $stored) $stored "store
 Check 'while it does change a setting' ((& $app --option enable-audio | Select-Object -Last 1) -eq 'N')
 Check 'the server runs at the end' ([bool](Server))
 
-Get-ChildItem "$env:SystemRoot\ServiceProfiles\LocalService\AppData\Roaming" -Recurse -Filter '*.log' -ErrorAction SilentlyContinue | Copy-Item -Destination $env:OUT -ErrorAction SilentlyContinue
+Get-ChildItem $homes -Recurse -Force -Filter '*.log' -ErrorAction SilentlyContinue | Copy-Item -Destination $env:OUT -ErrorAction SilentlyContinue
 foreach ($k in $display, $other) { Remove-Item "HKLM:\$k" -Recurse -Force }
 if (Select-String -Path $results -Pattern '^FAIL' -Quiet) { exit 1 }
