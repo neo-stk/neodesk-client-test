@@ -32,6 +32,8 @@ from . import seal
 HERE = Path(__file__).resolve().parent
 SHARED = Path("/Users/Shared/nd-e2e")
 OPS, PERSON = "ndops", "ndperson"
+# Shut out in every way, and nothing else
+GONE = "ndgone"
 TCC = "/Library/Application Support/com.apple.TCC/TCC.db"
 NOTES = "/private/var/run/neodesk-signed-out"
 # The app at the login window, which is root's. Only root sees its arguments
@@ -165,6 +167,40 @@ def sessions_of(folder):
     return {way: "nothing" if way not in texts else "the same" if texts[way] == own else f"another: {texts[way]}" for way in WAYS}, texts
 
 
+def disabled_accounts(e):
+    """What macOS says about an account in each way it can be shut out. The
+    app has to refuse it in all of them, and to take it before and after."""
+    built = sh(f"clang -O1 -framework CoreFoundation -framework OpenDirectory -o {SHARED}/allowed {HERE}/allowed.c", 120)
+    said(e, "the question to the directory service is built", built[0] == 0, built[1])
+    sh(f"sysadminctl -addUser {GONE} -fullName {GONE} -password 'Nd-{random.randrange(10**9, 10**10)}-x' -home /Users/{GONE}", 120, root=True)
+    expired = ('<dict><key>policyCategoryAuthentication</key><array><dict><key>policyIdentifier</key><string>nd-e2e</string><key>policyContent</key>'
+               "<string>policyAttributeCurrentTime &lt; 1</string></dict></array></dict>")
+    ways = {
+        "as made": "true",
+        "disabled": f"pwpolicy -u {GONE} -disableuser",
+        "enabled again": f"pwpolicy -u {GONE} -enableuser",
+        "with the old mark": f"dscl . -append /Users/{GONE} AuthenticationAuthority ';DisabledUser;'",
+        "without it again": f"dscl . -delete /Users/{GONE} AuthenticationAuthority ';DisabledUser;'",
+        "expired": f"printf '%s' '<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\">{expired}</plist>' > {SHARED}/policy.plist; pwpolicy -u {GONE} -setaccountpolicies {SHARED}/policy.plist",
+        "not expired again": f"pwpolicy -u {GONE} -clearaccountpolicies",
+        "without a password": f"dscl . -delete /Users/{GONE} AuthenticationAuthority",
+    }
+    asks = {
+        "directory": f"{SHARED}/allowed {GONE}",
+        "pwpolicy": f"pwpolicy -u {GONE} -authentication-allowed",
+        "authority": f"dscl /Search -read /Users/{GONE} AuthenticationAuthority | tr ' ' '\\n' | cut -c1-40",
+        "policy": f"pwpolicy -u {GONE} -getaccountpolicies | cut -c1-200 | head -40",
+        "data": f"dscl . -read /Users/{GONE} accountPolicyData | head -30",
+    }
+    found = {}
+    for way, line in ways.items():
+        done = sh(line, 30, root=True)
+        found[way] = {"done": done, **{ask: sh(question, 30, root=True) for ask, question in asks.items()}}
+    for name in ("root", "nobody", OPS, "nd-no-such-account"):
+        found[name] = {ask: sh(asks[ask].replace(GONE, name), 30, root=True) for ask in ("directory", "pwpolicy")}
+    said(e, "how macOS shuts an account out", None, found)
+
+
 def look(e):
     said(e, "this Mac", None, {"system": sh("sw_vers; uname -m; csrutil status")[1], "runner": sh(
         "p=$$; while [ \"$p\" -gt 1 ]; do ps -o pid=,ppid=,pgid=,sess=,user=,args= -p $p; p=$(ps -o ppid= -p $p | tr -d ' '); done; launchctl managername; launchctl manageruid")[1]})
@@ -202,10 +238,7 @@ ls '/Library/Application Support/com.apple.TCC' "$HOME/Library/Mail" "$HOME/Libr
 
     sh("pkill -x TextEdit")
 
-    # What an administrator's "disabled" looks like, which the app goes by
-    disabled = [sh(f"{line}; dscl /Search -read /Users/{PERSON} AuthenticationAuthority | tr ' ' '\\n' | cut -c1-40", root=True)[1]
-                for line in ("true", f"pwpolicy -u {PERSON} -disableuser", f"pwpolicy -u {PERSON} -enableuser")]
-    said(e, "a disabled account is marked", [";DisabledUser;" in text for text in disabled] == [False, True, False], disabled)
+    disabled_accounts(e)
 
     # Which session the usual ways to start a program lead to
     out = starts_script(e, passwords)
