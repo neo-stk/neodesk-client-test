@@ -122,6 +122,9 @@ linux-checks       one thing of NeoDesk Desktop on Linux per job, E2E_MODE
                    sockets, login, waiting or channels (linux_checks.py,
                    neo-stk/neodesk#1143); old-<mode> with old_desktop
                    desktop-v1.6.0 shows that its checks can fail
+mac-signed-out     terminal and files on a managed Mac while nobody is
+                   signed in (mac_signed_out, neo-stk/neodesk#1283), in the
+                   workflow's job of that name. E2E_MODE is look or round
 mac-audit, linux-desktop-audit
                    the device audit file written by the root service for the
                    sessions of the person's session host, with Desktop of
@@ -315,8 +318,8 @@ def wait_for(test, seconds, every=3):
 class Console:
     """A signed-in browser as far as the API goes: cookies and the CSRF token."""
 
-    def __init__(self, base=CONSOLE):
-        self.base = base
+    def __init__(self, base=""):
+        self.base = base or CONSOLE
         self.jar = http.cookiejar.CookieJar()
         self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.jar))
         self.csrf = ""
@@ -5117,7 +5120,7 @@ def mac_move():
 # The installed Companion on macOS and Linux reads its rules only from an
 # HTTPS server: these parts give the server's API port a certificate from a
 # test CA the machine trusts (Linux and macOS system trust).
-TLS_PARTS = ("mac-rules-https", "linux-rules-https", "mac-root", "mac-root-wazuh", "mac-root-response")
+TLS_PARTS = ("mac-rules-https", "linux-rules-https", "mac-root", "mac-root-wazuh", "mac-root-response", "mac-signed-out")
 API_TLS_DIR = WORK / "api-tls"
 TLS_CONTEXT = None
 
@@ -8556,13 +8559,34 @@ def win_response(c, device_id):
 
 
 # Parts with one app and no release import: mac_root.py and audit_hosts.py
-HOST_PARTS = ("mac-copy", "mac-root", "mac-root-wazuh", "mac-root-response", "mac-audit", "linux-desktop-audit")
+HOST_PARTS = ("mac-copy", "mac-root", "mac-root-wazuh", "mac-root-response", "mac-audit", "linux-desktop-audit", "mac-signed-out")
+
+
+def console_tls():
+    """The console over https with the API port's certificate: only then the
+    server vouches for the account of a browser session."""
+    global CONSOLE
+    CONSOLE = "https://localhost:5443"
+    # What this process and those it starts trust
+    os.environ["SSL_CERT_FILE"] = str(API_TLS_DIR / "ca.pem")
+    return {"HTTPS_ENABLED": "true", "HTTPS_PORT": "5443", "HTTP_REDIRECT_HTTPS": "false",
+            "SSL_CERT_PATH": str(API_TLS_DIR / "server.pem"), "SSL_KEY_PATH": str(API_TLS_DIR / "server.key")}
 
 
 def host_part(new_binary):
+    if PART == "mac-signed-out":
+        import mac_signed_out
+    if PART == "mac-signed-out" and MODE == "look":
+        try:
+            mac_signed_out.look(sys.modules[__name__])
+        finally:
+            mac_signed_out.finish(sys.modules[__name__])
+        return
     extra = {"KEYS_PATH": str(SRV)}
     if PART in TLS_PARTS:
         extra.update(api_tls())
+    if PART == "mac-signed-out":
+        extra.update(console_tls())
     if PART.endswith("-response"):
         # An isolation needs the server's public address
         extra["PANEL_PUBLIC_HOST"] = runner_address()
@@ -8573,6 +8597,8 @@ def host_part(new_binary):
         if PART == "mac-copy":
             import mac_copy
             mac_copy.main_part(sys.modules[__name__], c)
+        elif PART == "mac-signed-out":
+            mac_signed_out.round_(sys.modules[__name__], c)
         elif PART.startswith("mac-root"):
             import mac_root
             mac_root.main_part(sys.modules[__name__], c, PART)
@@ -8584,6 +8610,8 @@ def host_part(new_binary):
         keep_app_logs()
         server.stop()
         publication_scan()
+        if PART == "mac-signed-out":
+            mac_signed_out.finish(sys.modules[__name__])
 
 
 def main():
