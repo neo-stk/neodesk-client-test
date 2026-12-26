@@ -12,6 +12,9 @@ rec(){ echo "$*" | tee -a $O/results.txt; }
 eq(){ [ "$1" = "$2" ] && rec "PASS $3" || rec "FAIL $3: got [$(echo "$1" | head -c 900)] expected [$(echo "$2" | head -c 900)]"; }
 shot(){ x 'import -window root /tmp/s.png'; cp /tmp/s.png $O/$1-linux.png; w shot "C:\\t\\out\\$1-windows.png"; }
 click(){ x "xdotool mousemove $1 $2; sleep .2; xdotool click 1"; }
+# mainat <x> <y>: a click in the main app window, counted from its corner, so
+# it lands wherever the window manager put the window (like at() in files.sh)
+mainat(){ x "w=\$(xdotool search --onlyvisible --name '^NeoDesk Desktop\$' | tail -1); eval \$(xdotool getwindowgeometry --shell \$w); xdotool mousemove \$((X+$1)) \$((Y+$2)); sleep .3; xdotool click 1"; }
 lput(){ printf %s "$1" >/tmp/clip.txt; chmod 644 /tmp/clip.txt; bgl 'xclip -selection clipboard -i /tmp/clip.txt'; }
 lget(){ xl 'timeout 4 xclip -o -selection clipboard' 2>/dev/null; }
 wput(){ printf %s "$1" >$T/c.txt; w clip-set 'C:\t\c.txt'; }

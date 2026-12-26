@@ -14,4 +14,4 @@ powershell.exe -NoProfile -Command "Get-Process neodesk | ForEach-Object MainWin
 ui -Action click -Title "$t" -Name '*!dl*' | tee -a $O/ui.txt; sleep 1; ui -Action click -Title "$t" -Name '*Receive*' | tee -a $O/ui.txt; sleep 8; shot wdl
 eq "$(wtree 'C:\Users\runneradmin\!dl')" "$(ltree '/home/lab/!dl' | { [ "$LINUX_IS$WINDOWS_IS" = newnew ] && cat || grep -v '/\.'; })" "download on Windows from Linux"; wend
 # finding computers on the network, both ways
-bgl 'neodesk'; sleep 8; click 765 353; sleep 6; shot lan-linux; grep -q "id = '$WID'" /home/lab/.config/*eo[dD]esk*/*lan_peers.toml && rec "PASS the Linux computer finds the Windows one" || rec "FAIL the Linux computer doesn't find the Windows one"; pkill -xf neodesk
+bgl 'neodesk'; sleep 8; mainat 675 313; sleep 6; shot lan-linux; grep -q "id = '$WID'" /home/lab/.config/*eo[dD]esk*/*lan_peers.toml && rec "PASS the Linux computer finds the Windows one" || rec "FAIL the Linux computer doesn't find the Windows one"; pkill -xf neodesk
