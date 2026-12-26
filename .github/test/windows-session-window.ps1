@@ -43,7 +43,7 @@ Start-Process $app -ArgumentList '--connect', $id, '--password', $word; Start-Sl
 # Before anything changes its size (neo-stk/neodesk#1367)
 Check 'the session has a picture' ($black -lt 0.5) "$([int]($black * 100)) % dark"
 $h = (Windows | Where-Object { $_ -match "$id.*Remote control" } | Select-Object -First 1)
-if ($h) { [Win]::MoveWindow([IntPtr][long]($h -split ' ')[1], 60, 60, 900, 620, $true) | Out-Null; Start-Sleep 6; Shot '2-session-smaller' }
+if ($h) { [Win]::MoveWindow([IntPtr][long]($h -split ' ')[1], 60, 60, 900, 620, $true) | Out-Null; Start-Sleep 6; Shot '2-session-smaller' } else { $black = 1 }
 Check 'the session has a picture at another size' ($black -lt 0.5) "$([int]($black * 100)) % dark"
 Start-Process $app -ArgumentList '--file-transfer', $id, '--password', $word; Start-Sleep 15; Shot '3-second'; $ids = @(Windows | ForEach-Object { ($_ -split ' ')[0] } | Select-Object -Unique)
 Check 'a file transfer opens in a second window of the same process' (@(Windows | Where-Object { $_ -match "$id.*File transfer" }).Count -eq 1 -and $ids.Count -eq 1) "$((Windows) -join ' | ')"
