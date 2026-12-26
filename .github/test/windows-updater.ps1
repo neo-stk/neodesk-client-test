@@ -234,6 +234,12 @@ function Remove-App($kind) {
   Remove-Item -Recurse -Force "$env:ProgramData\NeoDesk Desktop" -ErrorAction SilentlyContinue
   Get-ChildItem "$env:WINDIR\SystemTemp", "$env:WINDIR\Temp" -Force -ErrorAction SilentlyContinue |
     Where-Object { $_.Name -like 'neodesk-*' -or $_.Name -like '.neodesk-*' } | Remove-Item -Force -ErrorAction SilentlyContinue
+  # The firewall rules an install adds outlast its uninstall. Clear them by
+  # both names (the old 'neodesk Service' of 1.6.1 and the current
+  # 'NeoDesk Desktop Service') and by the program, so a following install
+  # that chooses no rules starts at zero.
+  foreach ($n in 'NeoDesk Desktop Service', 'neodesk Service') { Remove-NetFirewallRule -DisplayName $n -ErrorAction SilentlyContinue }
+  @(Get-NetFirewallApplicationFilter -ErrorAction SilentlyContinue | Where-Object { $_.Program -eq $app } | Get-NetFirewallRule) | Remove-NetFirewallRule -ErrorAction SilentlyContinue
 }
 
 # This machine as GitHub, with the build in NEXT as its only release.
