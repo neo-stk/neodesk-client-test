@@ -301,10 +301,14 @@ jobs:
         if: always() && inputs.flutter_tests == ''
         run: |
           set -o pipefail
+          failed=0
+          {
           for file in src/onboard/install_file.rs src/onboard/companion_policy.rs src/onboard/grants.rs src/onboard/device_key.rs src/hbbs_http/pairing_proof.rs src/tray_model.rs src/platform/marker_font.rs; do
             name="$(basename "$file" .rs)"
-            rustc --edition 2021 --test "$file" -o "$RUNNER_TEMP/$name" && "$RUNNER_TEMP/$name"
-          done 2>&1 | tee std-only-tests.txt
+            rustc --edition 2021 --test "$file" -o "$RUNNER_TEMP/$name" && "$RUNNER_TEMP/$name" || failed=1
+          done
+          exit $failed
+          } 2>&1 | tee std-only-tests.txt
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         if: always()
         with:

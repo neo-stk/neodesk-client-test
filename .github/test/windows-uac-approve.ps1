@@ -53,9 +53,10 @@ if ($TypeFrom) {
     }
     $short = $name.Split('\')[-1]
     Look 'the prompt'
-    $user = $all | Where-Object { (Kind $_) -eq 'Edit' -and -not $_.Current.IsPassword } | Select-Object -First 1
-    if ($user) {
-      Fill $user $name
+    # Not $user: names ignore case, and that one is the parameter, a string
+    $nameField = $all | Where-Object { (Kind $_) -eq 'Edit' -and -not $_.Current.IsPassword } | Select-Object -First 1
+    if ($nameField) {
+      Fill $nameField $name
     } elseif (-not (Named "*\$short")) {
       # It offers another administrator: this one is under More choices
       Press (Named 'More choices')

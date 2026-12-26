@@ -147,8 +147,12 @@ before = {name: read("--option", name) for name in want}
 old_id = read("--get-id")
 record("INFO", "before", f"ID {old_id}, servers set: {[name for name, value in before.items() if value]}")
 
-# A build from before that change says nothing when --option sets a value
-if app("--option", "enable-lan-discovery", "Y")[1] == "":
+# A build from before that change says nothing when --option sets a value.
+# One that hangs or crashes says nothing either, and is a failure
+code, out = app("--option", "enable-lan-discovery", "Y")
+if not check("--option ends without an error", code == 0, f"exit {code}: {out}"):
+    sys.exit(1)
+if out == "":
     record("INFO", "not checked", "this build is from before neodesk-client#369")
     sys.exit(0)
 
