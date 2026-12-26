@@ -27,5 +27,5 @@ linwin(){ x 'for w in $(xdotool search --onlyvisible --name .); do xdotool getwi
 none(){ # $1 what: neither side takes the other's clipboard
  lput "Linux $1"; wput "Windows $1"; sleep .5; lput "Linux neu $1"; sleep 2; eq "$(wget_)" "Windows $1" "$1: nothing from Linux to Windows"; wput "Windows neu $1"; sleep 2; eq "$(lget)" "Linux neu $1" "$1: nothing from Windows to Linux"; }
 wend(){ w kill '(connect|file-transfer|terminal|view-camera|port-forward)'; sleep 3; pkill -f -- '[n]eodesk.* --cm'; sleep 1; }
-for part in ${PARTS:-sessions displays files signin}; do . $T/wl/$part.sh; done; runs end
+for part in ${PARTS:-sessions chat displays files signin}; do . $T/wl/$part.sh; done; runs end
 shot end; cp -r /home/lab/.local/share/logs $O/linux-logs 2>/dev/null; cp -r "/mnt/c/ProgramData/NeoDesk Desktop" $O/windows-logs 2>/dev/null; true

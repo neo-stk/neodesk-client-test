@@ -70,7 +70,7 @@ on:
         description: "pair: the Desktop release run with the Linux build, when desktop_run has only the Windows one"
         default: ""
       pair_parts:
-        description: "pair: what to check, of sessions, displays, files, signin and tunnels (password: of them only the changed password); service: NeoDesk Headless on Windows, alone; autologin-old: auto login with old_desktop on both sides; waiting: a call the person on Windows hasn't answered yet, with old_desktop desktop-v1.6.0"
+        description: "pair: what to check, of sessions, chat, displays, files, signin and tunnels (password: of them only the changed password); service: NeoDesk Headless on Windows, alone; autologin-old: auto login with old_desktop on both sides; waiting: a call the person on Windows hasn't answered yet, with old_desktop desktop-v1.6.0"
         default: "sessions displays files signin"
       kept_kinds:
         description: "password-kept: the cases, as a JSON list: exe, msi, portable, exe-2fa, exe-removed"
