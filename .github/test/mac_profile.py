@@ -50,9 +50,13 @@ from pathlib import Path
 import secret_box
 
 HERE = Path(__file__).resolve().parent
-NEW, OLD = "NeoDesk Desktop", "NeoDesk Client"
-DAEMON, AGENT = "/Library/LaunchDaemons/sk.neode.neodesk_service.plist", "/Library/LaunchAgents/sk.neode.neodesk_server.plist"
-SERVICE = "system/sk.neode.neodesk_service"
+# mac_cli_home.py and mac_first_line.py also take the Companion (APP=companion),
+# whose launchd jobs and sockets have names of their own
+COMPANION = os.environ.get("APP") == "companion"
+NEW, OLD = "NeoDesk Companion" if COMPANION else "NeoDesk Desktop", "NeoDesk Client"
+STEM = "neodesk-companion" if COMPANION else "neodesk"
+DAEMON, AGENT = f"/Library/LaunchDaemons/sk.neode.{STEM}_service.plist", f"/Library/LaunchAgents/sk.neode.{STEM}_server.plist"
+SERVICE, AGENT_JOB = f"system/sk.neode.{STEM}_service", f"sk.neode.{STEM}_server"
 SERVER_NAME = "desk.e2e.invalid"
 # The app looks this name up itself, in the hosts file
 API_NAME, API_ADDRESS, API_PORT = "api.e2e.invalid", "192.0.2.10", 8443
@@ -354,7 +358,7 @@ class Profile:
         """add_rest for a Mac whose service holds the settings."""
         # The agent took the commands and hands them on
         self.check("before: the service has the password", wait_for(lambda: self.facts(NEW, root=True)["password"], 60))
-        sh("launchctl", "bootout", f"gui/{self.uid}/sk.neode.neodesk_server")
+        sh("launchctl", "bootout", f"gui/{self.uid}/{AGENT_JOB}")
         sh("sudo", "launchctl", "bootout", SERVICE)
         time.sleep(8)
         self.add_rest(NEW, root=True)
@@ -377,7 +381,7 @@ class Profile:
     def set_proxy_again(self):
         """What an administrator sets in the settings: the proxy, written into
         the stopped service's settings, as no command sets it."""
-        sh("launchctl", "bootout", f"gui/{self.uid}/sk.neode.neodesk_server")
+        sh("launchctl", "bootout", f"gui/{self.uid}/{AGENT_JOB}")
         sh("sudo", "launchctl", "bootout", SERVICE)
         time.sleep(8)
         _, settings = self.read(NEW, root=True)
@@ -643,7 +647,7 @@ def main():
 
         # Everything is the service's own by now: it stays over a restart
         sh("sudo", "launchctl", "kickstart", "-k", SERVICE)
-        sh("launchctl", "kickstart", "-k", f"gui/{p.uid}/sk.neode.neodesk_server")
+        sh("launchctl", "kickstart", "-k", f"gui/{p.uid}/{AGENT_JOB}")
         time.sleep(30)
         compare("after a restart", before, p.facts(NEW, root=True))
         if whole:
@@ -709,7 +713,7 @@ def install_released(p, source):
 
 def stop_app(p, app):
     if Path(AGENT).exists():
-        sh("launchctl", "bootout", f"gui/{p.uid}/sk.neode.neodesk_server")
+        sh("launchctl", "bootout", f"gui/{p.uid}/{AGENT_JOB}")
     sh("osascript", "-e", f'quit app "{app}"')
     time.sleep(4)
     sh("sudo", "pkill", "-f", f"{app}[.]app/Contents/MacOS/{app}")
