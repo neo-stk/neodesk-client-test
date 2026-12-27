@@ -129,10 +129,20 @@ class Profile:
         sh("sudo", "sh", "-c", f"echo '{self.user} ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/e2e; chmod 440 /etc/sudoers.d/e2e")
         if who == "person":
             sh("sudo", "dseditgroup", "-o", "edit", "-d", self.user, "-t", "user", "admin")
+        # macOS answers from before for a moment
+        wait_for(lambda: self.is_admin()[0] == (who == "admin"), 60)
+        self.stays(who)
+
+    def is_admin(self):
+        """Whether the account is an administrator, as the app asks macOS."""
         code, out = sh("/usr/sbin/dseditgroup", "-o", "checkmember", "-m", self.user, "admin")
+        return code == 0, out.strip()
+
+    def stays(self, who, when=""):
+        admin, out = self.is_admin()
         console = sh("stat", "-f", "%Su", "/dev/console")[1].strip()
-        self.check(f"the account at the screen is {'an administrator' if who == 'admin' else 'no administrator'}",
-                   (code == 0) == (who == "admin") and console == self.user, f"{out.strip()} / at the screen: {console}")
+        self.check(f"{when}the account at the screen is {'an administrator' if who == 'admin' else 'no administrator'}",
+                   admin == (who == "admin") and console == self.user, f"{out} / at the screen: {console}")
 
     def start(self):
         """The server, and the proxy that alone knows its name."""
@@ -591,6 +601,7 @@ def main():
             stays = re.search(r"doesn.?t take over the proxy", question, re.I)
             check(f"the question {'does not say' if kind == 'first-https' else 'says'} that the proxy stays behind", question and bool(stays) != (kind == "first-https"))
             check("without an answer nothing is installed", not Path(DAEMON).exists() and not p.marked())
+        p.stays(who, "at the install: ")
         said = install(p, new_program)
         if who == "person" and kind != "update":
             stays = re.search(r"doesn.?t take over the proxy", said, re.I)
