@@ -19,8 +19,9 @@ WHO=admin: it stays one.
 
 The profile has a password, an unlock PIN, two-factor authentication, a
 Telegram bot, a trusted device, a proxy, and open and locked settings. The
-server's name leads somewhere only through the proxy (socks_proxy.py). So does the
-address of the https API, one that is nobody's (192.0.2.0/24).
+server's name leads somewhere only through the proxy (socks_proxy.py). With
+KIND=first and first-https so does the address of the API, one that is nobody's
+(192.0.2.0/24).
 
 Set with the app's own commands: the password, the PIN and the settings.
 Written into the settings files, as the app writes them: the proxy, two-factor
@@ -157,8 +158,15 @@ class Profile:
         self.proxy = subprocess.Popen([sys.executable, str(HERE / "socks_proxy.py"), str(PROXY_PORT), *self.proxy_login, f"{SERVER_NAME},{API_NAME},{API_ADDRESS}", str(self.proxy_log)])
         self.children.append(self.proxy)
 
+    def start_http(self):
+        """The server's API as http, under a name whose address is nobody's."""
+        sh("sudo", "sh", "-c", f"echo '{API_ADDRESS} {API_NAME} # neodesk-no-releases' >> /etc/hosts; dscacheutil -flushcache; killall -HUP mDNSResponder")
+        self.api_server = f"http://{API_NAME}:21114"
+        code, out = sh("curl", "-s", "--max-time", "8", f"{self.api_server}/api/health")
+        self.check("the http API doesn't answer directly", code in (7, 28), f"curl {code} {out[:200]}")
+
     def start_https(self):
-        """The server's API as https, under a name whose address is nobody's."""
+        """The same as https."""
         folder = self.work / "tls"
         sh(sys.executable, HERE / "fake_github.py", "make-cert", folder, API_NAME)
         sh("sudo", "security", "add-trusted-cert", "-d", "-r", "trustRoot", "-k", "/Library/Keychains/System.keychain", folder / "ca.pem")
@@ -393,7 +401,11 @@ class Profile:
             time.sleep(4)
             picture = self.out / "question-for-the-password.png"
             sh("screencapture", "-x", picture)
-            return " ".join(line.partition("\t")[2] for line in sh(self.work / "read_text", picture)[1].splitlines())
+            # The question's text is small for the reader
+            large = self.work / "question.png"
+            width = int(sh("sips", "-g", "pixelWidth", picture)[1].split()[-1])
+            sh("sips", "--resampleWidth", width * 3, picture, "--out", large)
+            return " ".join(line.partition("\t")[2] for line in sh(self.work / "read_text", large)[1].splitlines())
         finally:
             sh("sudo", "pkill", "-x", "SecurityAgent")
             try:
@@ -521,6 +533,8 @@ def main():
         p.start()
         if kind == "first-https":
             p.start_https()
+        elif kind == "first":
+            p.start_http()
         elif kind == "first-id":
             p.api_server = ""
         put_app(Path(os.environ["NEW_DMG"] if first else os.environ["OLD_DMG"]), old_app, p.user if who == "admin" else "root")
@@ -603,7 +617,8 @@ def main():
         elif kind == "first-https":
             p.only_through_proxy(identity, installed)
         else:
-            check("after: the Mac is not online", not p.online(identity))
+            # 1.5.0's API address, 127.0.0.1, needs no proxy
+            check("after: the Mac can't reach its server", kind == "no-service" or wait_for(lambda: not p.online(identity), 180, 3))
             check("after: the app uses no proxy", not p.through_proxy(installed), p.through_proxy(installed)[-2:])
             listening = sh("nc", "-z", "-w", "3", "127.0.0.1", DIRECT)[0] == 0
             check("after: direct access is off", not listening)
@@ -633,7 +648,7 @@ def main():
             check("the password from before opens nothing", answer == "wrong", answer)
             for name in ("relay-server", "custom-rendezvous-server"):
                 sh("sudo", "-H", new_program, "--option", name, SERVER_NAME)
-            check("under the name only the proxy knows, the Mac goes offline", wait_for(lambda: not p.online(identity), 180, 3))
+            check("under the name only the proxy knows, the Mac goes offline", kind == "no-service" or wait_for(lambda: not p.online(identity), 180, 3))
             again = int(time.time())
             p.set_proxy_again()
             check("with the proxy set again, the Mac is online through it", wait_for(lambda: p.online(identity), 120, 3) and p.through_proxy(again), p.through_proxy(again)[-1:])
