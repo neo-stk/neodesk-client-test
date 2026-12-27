@@ -9,7 +9,9 @@ Companion (test repo only).
    NeoDesk Desktop.
 2. The person opens the app: the same ID as the console got, the server is
    set, the computer is online.
-3. The app installs its service: the same ID, still online.
+3. The app installs its service: the same ID, still online. Without the
+   service's processes the computer goes offline, and with them it is back:
+   it is they who keep it online.
 
 Env: DMG, APP (desktop or companion), OUT, SERVER_NEW, E2E_PART, E2E_REPO,
 RELEASES. Needs PyNaCl (mac_profile.py).
@@ -24,7 +26,7 @@ import time
 from pathlib import Path
 
 import console_e2e as e
-from mac_profile import AGENT, DAEMON, HERE, NEW, Profile, install, sh, wait_for
+from mac_profile import AGENT, AGENT_JOB, DAEMON, HERE, NEW, SERVICE, Profile, install, sh, wait_for
 
 PROGRAM = Path(f"/Applications/{NEW}.app/Contents/MacOS/{NEW}")
 DOWNLOAD = re.compile(r'^\s*curl -fsSL -o "\$dmg" .*$', re.M)
@@ -69,10 +71,8 @@ def main():
         named, key = settings.get("custom-rendezvous-server", ""), settings.get("key", "")
         e.check(f"{step}: the server is set in the {'service' if root else 'person'}'s settings", "127.0.0.1" in named and key == e.server_key(), f"ID server {named!r}, key matches: {key == e.server_key()}")
 
-    def online(step, device_id, since):
-        """Registered by a process of this step, and online now."""
-        seen = wait_for(lambda: e.KEYS.first(device_id, since), 150)
-        e.check(f"{step}: the computer is online", seen and wait_for(lambda: live(device_id), 60), json.dumps(e.short(e.peer(device_id), ("id", "live_online", "last_online"))))
+    def online(step, device_id):
+        e.check(f"{step}: the computer is online", wait_for(lambda: live(device_id), 150), json.dumps(e.short(e.peer(device_id), ("id", "live_online", "last_online"))))
 
     try:
         c = e.sign_in("new")
@@ -105,19 +105,18 @@ def main():
             return
 
         # 2. The person opens the app
-        since = time.monotonic()
+        e.check("before it is opened the computer is offline", not live(device_id))
         code, out = sh("open", "-a", f"/Applications/{NEW}.app")
         e.check("the app opens", code == 0, out)
         time.sleep(20)
         now = wait_for(identity, 90)
         e.check("opened: the same ID as the console got", now == device_id, f"{device_id} / {now}")
         server_set("opened")
-        online("opened", device_id, since)
+        online("opened", device_id)
         e.info("opened: the text in the window", " ".join(p.text("opened").split())[:600])
         e.info("opened: the person's settings files", owners(person))
 
         # 3. The service
-        since = time.monotonic()
         install(p, PROGRAM)
         p.quit(NEW)
         e.info("the service's processes", [line.strip() for line in sh("ps", "-axo", "user=,command=")[1].splitlines() if f"{NEW}.app/Contents/MacOS/" in line or "/service" in line and "NeoDesk" in line])
@@ -126,12 +125,22 @@ def main():
         held = p.facts(NEW, root=True)["ID"]
         e.check("with the service: the service keeps this ID", held == device_id, f"{device_id} / {held}")
         server_set("with the service", root=True)
-        online("with the service", device_id, since)
+        online("with the service", device_id)
         sh("open", "-a", f"/Applications/{NEW}.app")
         time.sleep(15)
         e.info("with the service: the text in the window", " ".join(p.text("with-the-service").split())[:600])
         time.sleep(45)
         e.check("with the service: still online a minute later", live(device_id))
+        # The window has to be gone, so that only the service's processes are left
+        p.quit(NEW)
+        sh("launchctl", "bootout", f"gui/{p.uid}/{AGENT_JOB}")
+        sh("sudo", "launchctl", "bootout", SERVICE)
+        e.check("without the service's processes the computer goes offline", wait_for(lambda: not live(device_id), 240))
+        sh("sudo", "launchctl", "bootstrap", "system", DAEMON)
+        sh("launchctl", "bootstrap", f"gui/{p.uid}", AGENT)
+        online("the service started again", device_id)
+        now = wait_for(identity, 60)
+        e.check("the service started again: the same ID", now == device_id, f"{device_id} / {now}")
         _, listed = c.json("GET", f"/api/onboard/invites/{invite['invite']['id']}")
         e.check("the invite still names this one computer", len(listed.get("devices") or []) == 1, len(listed.get("devices") or []))
     finally:
