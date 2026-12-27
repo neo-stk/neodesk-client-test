@@ -37,7 +37,7 @@ on:
         description: "NeoDesk server release the apps join"
         default: v3.6.0
       jobs:
-        description: "Jobs to run: macos windows linux tests updater mac-release-update mac-profile mac-cli-home installer lock lock-mac mac-sockets portable-win display-record pair; mac-signed-out: terminal and files on a managed Mac while nobody is signed in, on the Macs console_matrix names (see the job); password-kept: the permanent password still opens a session after an update from old_desktop to desktop_run, on Windows; mesh: an unmodified MeshCentral agent on Windows with the server of console_server_ref; updater-release: updater, starting from the released old_desktop"
+        description: "Jobs to run: macos windows linux tests updater mac-release-update mac-profile mac-cli-home mac-first-line installer lock lock-mac mac-sockets portable-win display-record pair; mac-signed-out: terminal and files on a managed Mac while nobody is signed in, on the Macs console_matrix names (see the job); password-kept: the permanent password still opens a session after an update from old_desktop to desktop_run, on Windows; mesh: an unmodified MeshCentral agent on Windows with the server of console_server_ref; updater-release: updater, starting from the released old_desktop"
         default: "macos windows linux tests"
       firewall_headless_run:
         description: "installer: Headless artifact run for the firewall cases. When set, exercise firewall rules for all three apps using the supplied installer builds."
@@ -848,15 +848,19 @@ jobs:
           path: out
 
   # Where a settings command writes on a Mac while nothing of the app runs
-  # and sudo leaves it the person's home (mac_cli_home.py): the build of
-  # desktop_run, and old_desktop as a release from before the change.
+  # and sudo leaves it the person's home (mac_cli_home.py), for Desktop and
+  # the Companion: the builds of desktop_run and companion_run (a release run
+  # or a test build), and old_desktop and old_companion as releases from
+  # before the change. One Mac at a time.
   mac-cli-home:
     if: contains(inputs.jobs, 'mac-cli-home')
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
+        app: [desktop, companion]
         keeps: [root, person]
-    name: mac-cli-home ${{ matrix.keeps == 'root' && 'build' || 'release' }}
+    name: mac-cli-home ${{ matrix.app }} ${{ matrix.keeps == 'root' && 'build' || 'release' }}
     runs-on: macos-15-intel
     timeout-minutes: 30
     steps:
@@ -867,15 +871,20 @@ jobs:
         with:
           python-version: "3.12"
       - name: Fetch the app
+        env:
+          APP: ${{ matrix.app }}
+          RELEASED: ${{ matrix.keeps == 'person' && '1' || '' }}
+          RUN: ${{ matrix.app == 'desktop' && inputs.desktop_run || inputs.companion_run }}
+          TAG: ${{ matrix.app == 'desktop' && inputs.old_desktop || inputs.old_companion }}
+          CLIENT_REF: ${{ inputs.client_ref }}
         run: |
-          set -euo pipefail
-          if [ "${{ matrix.keeps }}" = root ]; then gh run download "${{ inputs.desktop_run }}" -R "$SRC" -n neodesk-unsigned-macos-x86_64 -D dmg
-          else gh release download "${{ inputs.old_desktop }}" -R "$SRC" -D dmg -p "neodesk-*-macos-x86_64.dmg"; fi
+          bash .github/test/mac-fetch-app.sh
           python3 -m pip install --quiet pynacl
       - name: Keep the published releases out of reach
         run: bash .github/test/published-releases.sh block
       - name: The settings command
         env:
+          APP: ${{ matrix.app }}
           KEEPS: ${{ matrix.keeps }}
           OUT: ${{ github.workspace }}/out
         run: DMG="$(find "$PWD/dmg" -name '*.dmg' | head -n1)" python3 .github/test/mac_cli_home.py
@@ -885,7 +894,64 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: mac-cli-home-${{ matrix.keeps }}
+          name: mac-cli-home-${{ matrix.app }}-${{ matrix.keeps }}
+          path: out
+
+  # The first install on a Mac with the console's line (mac_first_line.py),
+  # with the apps of mac-cli-home and the server of console_server_ref. One
+  # Mac at a time, after mac-cli-home.
+  mac-first-line:
+    needs: [console-server-darwin, mac-cli-home]
+    if: ${{ !cancelled() && contains(inputs.jobs, 'mac-first-line') && needs.console-server-darwin.result == 'success' }}
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        app: [desktop, companion]
+        from: [build, release]
+    name: mac-first-line ${{ matrix.app }} ${{ matrix.from }}
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: .github/test
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: neodesk-console-server-darwin
+          path: server
+      - name: Fetch the app
+        env:
+          APP: ${{ matrix.app }}
+          RELEASED: ${{ matrix.from == 'release' && '1' || '' }}
+          RUN: ${{ matrix.app == 'desktop' && inputs.desktop_run || inputs.companion_run }}
+          TAG: ${{ matrix.app == 'desktop' && inputs.old_desktop || inputs.old_companion }}
+          CLIENT_REF: ${{ inputs.client_ref }}
+        run: |
+          bash .github/test/mac-fetch-app.sh
+          python3 -m pip install --quiet pynacl
+          chmod +x server/neodesk-server-darwin-amd64
+      - name: Keep the published releases out of reach
+        run: bash .github/test/published-releases.sh block
+      - name: The first install
+        env:
+          APP: ${{ matrix.app }}
+          OUT: ${{ github.workspace }}/out
+          SERVER_NEW: ${{ github.workspace }}/server/neodesk-server-darwin-amd64
+          RELEASES: ${{ github.workspace }}/releases
+          E2E_PART: mac-first-line
+          E2E_REPO: ${{ inputs.source_repo }}
+        run: DMG="$(find "$PWD/dmg" -name '*.dmg' | head -n1)" python3 .github/test/mac_first_line.py
+      - name: Put the hosts file back
+        if: always()
+        run: bash .github/test/published-releases.sh allow
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac-first-line-${{ matrix.app }}-${{ matrix.from }}
           path: out
 
   # The console built from server main with the renamed apps, end to end
@@ -896,7 +962,7 @@ jobs:
   # (console_builds), served to the server by fake_github.py.
   # The server of the same commit for macOS, which the releases don't carry.
   console-server-darwin:
-    if: (contains(inputs.jobs, 'console') && contains(inputs.console_matrix, 'macos')) || (contains(inputs.jobs, 'mac-signed-out') && fromJSON(inputs.console_matrix).round[0])
+    if: (contains(inputs.jobs, 'console') && contains(inputs.console_matrix, 'macos')) || contains(inputs.jobs, 'mac-first-line') || (contains(inputs.jobs, 'mac-signed-out') && fromJSON(inputs.console_matrix).round[0])
     runs-on: ubuntu-24.04
     steps:
       - name: The commit of the server release under test

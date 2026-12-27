@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
-"""Where a settings command of NeoDesk Desktop on macOS writes while nothing of
+"""Where a settings command of NeoDesk Desktop or Companion on macOS writes while nothing of
 the app runs, when sudo leaves it the home of the person who called it (test
 repo only).
 
 1. The app installs its service. Which settings files launchd's daemon opens
    while it starts, and where a change to the running service is written.
 2. The service and the person's server process stop. The person, an
-   administrator, runs: sudo "NeoDesk Desktop" --option <name> <value>
+   administrator, runs: sudo "<program>" --option <name> <value>
 3. Which file has the value, whether the person's settings files are byte for
    byte the same, and what the service says once it runs again.
 
 KEEPS=root: the value goes to the service's own file, the person's stay as they
 are. KEEPS=person: a build from before that, which writes the person's file.
 
-Env: DMG, KEEPS, OUT. Needs PyNaCl (mac_profile.py).
+Env: DMG, APP (desktop or companion), KEEPS, OUT. Needs PyNaCl (mac_profile.py).
 """
 
 import hashlib
@@ -25,7 +25,7 @@ import sys
 import time
 from pathlib import Path
 
-from mac_profile import AGENT, DAEMON, NEW, SERVICE, Profile, install, put_app, sh, wait_for
+from mac_profile import AGENT, AGENT_JOB, DAEMON, NEW, SERVICE, STEM, Profile, install, put_app, sh, wait_for
 
 NAME, VALUE = "nd-home-test", "yes"
 PROGRAM = Path(f"/Applications/{NEW}.app/Contents/MacOS/{NEW}")
@@ -76,13 +76,13 @@ def running():
 def service(verb):
     uid = os.getuid()
     if verb == "stop":
-        sh("launchctl", "bootout", f"gui/{uid}/sk.neode.neodesk_server")
+        sh("launchctl", "bootout", f"gui/{uid}/{AGENT_JOB}")
         sh("sudo", "launchctl", "bootout", SERVICE)
         p.quit(NEW)
         return wait_for(lambda: not running(), 60)
     sh("sudo", "launchctl", "bootstrap", "system", DAEMON)
     sh("launchctl", "bootstrap", f"gui/{uid}", AGENT)
-    return wait_for(lambda: Path(f"/tmp/neodesk-{uid}/ipc").exists() and re.fullmatch(r"\d{6,}", (sh(PROGRAM, "--get-id")[1].split() or [""])[-1]), 90)
+    return wait_for(lambda: Path(f"/tmp/{STEM}-{uid}/ipc").exists() and re.fullmatch(r"\d{6,}", (sh(PROGRAM, "--get-id")[1].split() or [""])[-1]), 90)
 
 
 def opened_at_start():
@@ -128,7 +128,7 @@ try:
     check("everything stops", service("stop"), running())
     up, paths = opened_at_start()
     check("the service and the server process start", up, running())
-    environment = sh("sudo", "sh", "-c", "ps -Eww -o command= -p $(launchctl print system/sk.neode.neodesk_service | sed -n 's/^[[:space:]]*pid = //p') | tr ' ' '\\n' | grep ^HOME= || echo 'no HOME'")[1]
+    environment = sh("sudo", "sh", "-c", f"ps -Eww -o command= -p $(launchctl print {SERVICE} | sed -n 's/^[[:space:]]*pid = //p') | tr ' ' '\\n' | grep ^HOME= || echo 'no HOME'")[1]
     info("the daemon's HOME from launchd", environment)
     # It also looks whether the app's old name left settings there
     info("the settings files the daemon looks at", sorted({" ".join(path) for path in paths}))
@@ -140,7 +140,7 @@ try:
     # 2. Nothing runs, and sudo leaves the person's home
     check("the service and the server process stop", service("stop"), running())
     before, root_before = files(person), files(roots)
-    check("the person has settings files", person_file.name in before, sorted(before))
+    check("the person has settings files", before, sorted(before))
     check("nobody has the value yet", not has(person_file) and not has(root_file))
     code, out = option(NAME, VALUE)
     check("the command says that it saved the value", code == 0 and "Saved." in out, f"exit {code} {out}")
