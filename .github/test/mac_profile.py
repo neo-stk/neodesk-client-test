@@ -603,7 +603,7 @@ def main():
         check(f"the home page {'has no notice' if whole else 'shows the notice'}", bool(said) != whole and text)
         if not whole:
             check("the notice names two-factor authentication", re.search(r"two.?factor authentication", text, re.I))
-            wanted = rf"go through the proxy 127\.0\.0\.1:{PROXY_PORT}" if kind == "first-https" else r"that includes the proxy"
+            wanted = rf"go through the proxy 127\.0\.0\.1:{PROXY_PORT}" if kind == "first-https" else r"your proxy wasn.?t taken over|that includes the proxy"
             check(f"the notice says that the proxy {'came over, with its address' if kind == 'first-https' else 'stayed behind too'}", re.search(wanted, text, re.I))
             check("the notice has neither the proxy's user nor its password", p.proxy_login[1] not in text and f"{p.proxy_login[0]}:" not in text)
         p.quit(NEW)
