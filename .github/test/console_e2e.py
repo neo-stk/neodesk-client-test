@@ -4161,6 +4161,8 @@ def mac_own_jobs(prefix, device_id):
     info(f"{prefix}: the person's launchd jobs", agents.strip().splitlines())
     check(f"{prefix}: the shared agent is gone and the own agent runs", "sk.neode.neodesk-companion_server" in agents and "sk.neode.neodesk_server" not in agents, agents.strip())
     if mac_copy_state.has_copy(MAC_APP):
+        # From a version with a copy the update is on trial first
+        mac_copy_state.trial_ends(check, info, prefix, "NeoDesk Companion")
         mac_copy_state.after_update(check, info, prefix, "NeoDesk Companion", MAC_OWN_PLIST, MAC_OWN_AGENT)
 
 
