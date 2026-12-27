@@ -384,9 +384,14 @@ class Profile:
         self.check("after: the app reaches the https API, through the proxy", wait_for(lambda: self.carried(installed, api)[1] > 0, 120, 3),
                    f"{len(self.through_proxy(installed, api))} connections, bytes there and back {self.carried(installed, api)}")
         self.proxy.kill()
+        time.sleep(2)
+        off = int(time.time())
         self.check("while the proxy is off, the Mac is offline", wait_for(lambda: not self.online(identity), 180, 3))
-        time.sleep(30)
+        # The server notes a computer as last online when it marks it offline,
+        # and says for 30 seconds more that it is online
+        time.sleep(75)
         self.check("and stays offline", not self.online(identity))
+        self.check(f"in the {time.time() - off:.0f} seconds without the proxy nothing of the Mac reached the server", not self.registered(identity, off))
         self.start_proxy()
         self.check("with the proxy again, the Mac is online", wait_for(lambda: self.online(identity), 180, 3))
 
