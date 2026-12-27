@@ -400,7 +400,8 @@ class Profile:
                 return ""
             time.sleep(4)
             picture = self.out / "question-for-the-password.png"
-            sh("screencapture", "-x", picture)
+            window = [line.split("\t")[0] for line in sh("swift", HERE / "windows.swift", "securityagent")[1].splitlines() if line.count("\t") == 5]
+            sh("screencapture", "-x", *(("-o", "-l", window[0]) if window else ()), picture)
             # The question's text is small for the reader
             large = self.work / "question.png"
             width = int(sh("sips", "-g", "pixelWidth", picture)[1].split()[-1])
