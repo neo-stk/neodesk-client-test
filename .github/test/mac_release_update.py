@@ -15,6 +15,10 @@ KIND=password: the released app as it is, with its own privileged script, and
 then the new build's script (by_itself). The password goes into macOS' own dialog; when that takes
 no typing, the runner lets the request through without it.
 
+WHO=person or admin, with KIND=silent: only the update that goes through, with a
+whole profile in the released app, for an account that is no administrator or
+for one that is (mac_profile.py; needs SERVER_BIN and PyNaCl).
+
 Env: OLD_DMG, NEW_DMG, NEW_VERSION, OLD_SRC (source of the release), KIND, OUT.
 """
 
@@ -35,7 +39,7 @@ import mac_copy_state as state
 from mac_copy_state import sh
 
 HERE = Path(__file__).resolve().parent
-OUT, KIND = Path(os.environ["OUT"]), os.environ["KIND"]
+OUT, KIND, WHO = Path(os.environ["OUT"]), os.environ["KIND"], os.environ.get("WHO", "")
 OLD_DMG, NEW_DMG, NEW_VERSION = Path(os.environ["OLD_DMG"]), Path(os.environ["NEW_DMG"]), os.environ["NEW_VERSION"]
 NAME = "NeoDesk Desktop"
 APP = Path(f"/Applications/{NAME}.app")
@@ -206,7 +210,7 @@ def silent(old, identity):
     server, served, requests = SERVER
     restart = lambda: sh("sudo", "launchctl", "kickstart", "-k", LABEL)  # noqa: E731
     cli("--option", "update-channel", "beta")
-    if KIND in ("trial", "lost"):
+    if KIND in ("trial", "lost") or WHO:
         cli("--option", "allow-auto-update", "Y")
         restart()
         return 600
@@ -325,6 +329,12 @@ def by_itself(new, identity):
 
 
 OUT.mkdir(parents=True, exist_ok=True)
+PROFILE = None
+if WHO:
+    import mac_profile
+    PROFILE = mac_profile.Profile(OUT, check, info)
+    PROFILE.signed_in_as(WHO)
+    PROFILE.start()
 key = WORK / "key"
 AGAIN = KIND in ("trial", "lost") and OLD_DMG.name == NEW_DMG.name
 REPORTS = version_in(NEW_DMG)
@@ -348,12 +358,18 @@ cli("--option", "allow-auto-update", "N")
 identity = device_id()
 check("the release runs and answers", identity, cli("--version"))
 cli("--option", "updater-test-marker", "kept")
+if PROFILE:
+    PROFILE.set_commands(BIN)
+    PROFILE.add_rest_with_service()
+    before = PROFILE.facts(NAME, root=True)
+    PROFILE.is_set(before)
+    check("before: the app reaches its server", wait_for(lambda: PROFILE.online(identity), 120))
 old = programs(APP)
 timer = state.PlistTimer()
 try:
     old_service = hashlib.sha256((APP / "Contents/MacOS/service").read_bytes()).hexdigest()
     limit = (password if KIND == "password" else silent)(old, identity)
-    begin = time.monotonic()
+    begin, since = time.monotonic(), int(time.time())
     done = wait_for(lambda: programs(APP) == new and not list(APP.parent.glob(f"{NAME}.app.*")) and service_running(), limit, 5)
     info("until the new build ran", f"{time.monotonic() - begin:.0f} s")
     check(f"the release updates to {NEW_VERSION}", done, f"{cli('--version')} {service_log().splitlines()[-4:]}")
@@ -382,12 +398,16 @@ try:
             state.after_update(check, info, "after the update", NAME, DAEMON, AGENT)
             if KIND == "password":
                 by_itself(new, identity)
+            if PROFILE:
+                PROFILE.updated("after the update", before, identity, since)
         else:
             info("this build's service runs from /Applications", state.started_by(DAEMON))
 finally:
     info("processes", state.processes(NAME))
     (OUT / "service.log").write_text(service_log(), encoding="utf-8", errors="replace")
     sh("screencapture", "-x", OUT / "screen.png")
+    if PROFILE:
+        PROFILE.stop()
     if SERVER:
         sh("sudo", "pkill", "-f", "fake_github.py serve")
         shutil.copy(SERVER[2], OUT / "stand-in-requests.log")
