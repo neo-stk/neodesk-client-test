@@ -4,14 +4,14 @@ only), so a NeoDesk server in the job reads the test repository's private
 releases without a token: the job downloads them with its own GITHUB_TOKEN
 and this serves them the way GitHub does.
 
-    fake_github.py make-cert <dir>
+    fake_github.py make-cert <dir> [name ...]
     fake_github.py serve <root> <dir> [port] [upstream address]
 
 <root>/<owner>/<repo>/<tag>.json is a release as GET
 /repos/<owner>/<repo>/releases/tags/<tag> answers it, and
 <root>/<owner>/<repo>/<tag>/ holds its files. <dir> holds the certificate
 make-cert wrote: ca.pem (to trust), server.pem and server.key (for
-api.github.com and github.com). Every request is a line in <dir>/requests.log.
+api.github.com and github.com, or the names given). Every request is a line in <dir>/requests.log.
 
 The organization has two names: servers up to 4.0.0 ask for neodeskapp,
 newer ones for neo-stk. A folder under either name answers both, with the
@@ -38,7 +38,7 @@ import threading
 from pathlib import Path
 
 
-def make_cert(out: Path) -> None:
+def make_cert(out: Path, names: list[str]) -> None:
     from cryptography import x509
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import rsa
@@ -71,14 +71,14 @@ def make_cert(out: Path) -> None:
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     cert = (
         x509.CertificateBuilder()
-        .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "api.github.com")]))
+        .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, names[0])]))
         .issuer_name(ca_name)
         .public_key(key.public_key())
         .serial_number(x509.random_serial_number())
         .not_valid_before(now - datetime.timedelta(hours=1))
         .not_valid_after(now + datetime.timedelta(days=2))
         .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
-        .add_extension(x509.SubjectAlternativeName([x509.DNSName("api.github.com"), x509.DNSName("github.com")]), critical=False)
+        .add_extension(x509.SubjectAlternativeName([x509.DNSName(name) for name in names]), critical=False)
         .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), critical=False)
         .add_extension(
             x509.AuthorityKeyIdentifier.from_issuer_public_key(ca_key.public_key()), critical=False
@@ -267,7 +267,7 @@ def serve(root: Path, cert_dir: Path, port: int, upstream: str = "") -> None:
 
 if __name__ == "__main__":
     if sys.argv[1] == "make-cert":
-        make_cert(Path(sys.argv[2]))
+        make_cert(Path(sys.argv[2]), sys.argv[3:] or ["api.github.com", "github.com"])
     elif sys.argv[1] == "serve":
         serve(Path(sys.argv[2]), Path(sys.argv[3]), int(sys.argv[4]) if len(sys.argv) > 4 else 443, sys.argv[5] if len(sys.argv) > 5 else "")
     else:

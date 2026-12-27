@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """A SOCKS5 proxy with a user name and a password for the tests on this runner
-(mac_profile.py). It alone knows one name and leads it to this computer, so an
-app that is set up for that name reaches its server only through the proxy.
+(mac_profile.py). It alone leads some names and addresses to this computer, so an
+app that is set up for one of them reaches its server only through the proxy.
 
-    socks_proxy.py <port> <user> <password> <name> <log>
+    socks_proxy.py <port> <user> <password> <name>[,<name>...] <log>
 
-The log gets a line for each connection: when, the target, and how it went.
+The log gets a line for each connection: when, the target, and how it went. When
+it ends, another with the bytes it carried to the target and back.
 """
 
 import socket
@@ -14,7 +15,7 @@ import sys
 import threading
 import time
 
-PORT, USER, PASSWORD, NAME, LOG = int(sys.argv[1]), sys.argv[2].encode(), sys.argv[3].encode(), sys.argv[4], sys.argv[5]
+PORT, USER, PASSWORD, NAMES, LOG = int(sys.argv[1]), sys.argv[2].encode(), sys.argv[3].encode(), sys.argv[4].split(","), sys.argv[5]
 lock = threading.Lock()
 
 
@@ -33,10 +34,11 @@ def exactly(sock, count):
     return data
 
 
-def pump(a, b):
+def pump(a, b, carried, way):
     try:
         while data := a.recv(65536):
             b.sendall(data)
+            carried[way] += len(data)
     except OSError:
         pass
     for sock in (a, b):
@@ -70,15 +72,19 @@ class Client(socketserver.BaseRequestHandler):
                 s.sendall(b"\x05\x07\x00\x01" + bytes(6))
                 return log(target, f"command {command} refused")
             try:
-                out = socket.create_connection(("127.0.0.1" if host == NAME else host, port), 10)
+                out = socket.create_connection(("127.0.0.1" if host in NAMES else host, port), 10)
             except OSError as err:
                 s.sendall(b"\x05\x05\x00\x01" + bytes(6))
                 return log(target, f"failed: {err}")
             out.settimeout(None)
             s.sendall(b"\x05\x00\x00\x01" + bytes(6))
             log(target, "connected")
-            threading.Thread(target=pump, args=(out, s), daemon=True).start()
-            pump(s, out)
+            carried = [0, 0]
+            back = threading.Thread(target=pump, args=(out, s, carried, 1), daemon=True)
+            back.start()
+            pump(s, out, carried, 0)
+            back.join(10)
+            log(target, f"ended, {carried[0]} bytes there and {carried[1]} back")
         except (ConnectionError, OSError, KeyError):
             pass
 
