@@ -21,11 +21,14 @@ server's name leads somewhere only through the proxy (socks_proxy.py).
 
 Set with the app's own commands: the password, the PIN and the settings.
 Written into the settings files, as the app writes them: the proxy, two-factor
-authentication, the bot and the trusted device, which have no command.
+authentication, the bot and the trusted device, which have no command. With
+KIND=first all of it is written: without a service the app keeps what a command
+sets for the service, not in the person's profile.
 
 Env: OLD_DMG, OLD_SRC, NEW_DMG, SERVER_BIN, KIND, WHO, OUT. Needs PyNaCl.
 """
 
+import base64
 import hashlib
 import hmac
 import json
@@ -48,11 +51,13 @@ DAEMON, AGENT = "/Library/LaunchDaemons/sk.neode.neodesk_service.plist", "/Libra
 SERVICE = "system/sk.neode.neodesk_service"
 SERVER_NAME = "desk.e2e.invalid"
 PROXY_PORT = 1081
+# Not the default 21118, which the server has on this computer
+DIRECT = "21888"
 PIN = "2468"
 NARROW = {"enable-terminal": "N", "enable-lan-discovery": "N", "ip-blacklist": "192.0.2.7",
           "whitelist": "127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"}
 LOCKED = {"access-mode": "custom", "approve-mode": "password", "verification-method": "use-both-passwords", "direct-server": "Y",
-          "direct-access-port": "21118", "allow-remote-config-modification": "Y", "enable-record-session": "N"}
+          "direct-access-port": DIRECT, "allow-remote-config-modification": "Y", "enable-record-session": "N"}
 NOTE = "nd-locks-left"
 
 
@@ -137,8 +142,9 @@ class Profile:
         self.check("nothing but the proxy knows the server's name", sh("curl", "-s", "--max-time", "5", f"http://{SERVER_NAME}:21114/api/health")[0] == 6)
         code, out = sh("curl", "-sf", "--socks5-hostname", f"{':'.join(self.proxy_login)}@127.0.0.1:{PROXY_PORT}", f"http://{SERVER_NAME}:21114/api/health")
         self.check("the proxy leads to the server", code == 0, out[:200])
-        code, out = sh("swiftc", "-O", "-o", self.work / "read_text", HERE / "read_text.swift", timeout=300)
-        self.check("the text reader is built", code == 0, out[-300:])
+        for tool in ("read_text", "click"):
+            code, out = sh("swiftc", "-O", "-o", self.work / tool, HERE / f"{tool}.swift", timeout=300)
+            self.check(f"{tool} is built", code == 0, out[-300:])
 
     def stop(self):
         for child in self.children:
@@ -158,6 +164,12 @@ class Profile:
         peer = self.api(f"/api/peers/{identity}", login.get("token") or login.get("access_token")) or {}
         return peer.get("live_online") is True
 
+    def registered(self, identity, since):
+        """Whether the server took the app's registration. 1.5.0 connects anew
+        every 19 seconds through a proxy and never counts as online."""
+        lines = (self.out / "server.log").read_text(errors="replace").splitlines()
+        return any(f"PK registered for {identity} " in line and time.mktime(time.strptime(line[:19], "%Y/%m/%d %H:%M:%S")) >= since for line in lines if line[:2] == "20")
+
     def through_proxy(self, since):
         lines = self.proxy_log.read_text().splitlines() if self.proxy_log.exists() else []
         return [line for line in lines if int(line.split()[0]) >= since and line.split()[1] == f"{SERVER_NAME}:21116" and line.endswith(" connected")]
@@ -176,8 +188,8 @@ class Profile:
             out.append(tomllib.loads(text) if code == 0 else {})
         return out
 
-    def write_settings(self, app, table, root=False):
-        path = self.folder(app, root) / f"{app}2.toml"
+    def write(self, app, part, table, root=False):
+        path = self.folder(app, root) / f"{app}{part}.toml"
         subprocess.run(["sudo", "sh", "-c", 'umask 077; cat > "$1"', "_", str(path)], input=to_toml(table), text=True, check=True)
         if not root:
             sh("sudo", "chown", self.user, path)
@@ -227,6 +239,17 @@ class Profile:
             code, out = sh("sudo", "-H", program, *command)
             self.info(f"{command[0]}", f"exit {code} {out.strip()[-200:]}")
 
+    def write_all(self, app):
+        """What set_commands sets, into the files of the stopped app."""
+        key, settings = self.read(app)
+        key["salt"] = key.get("salt") or os.urandom(16).hex()
+        hashed = b"00" + base64.b64encode(hashlib.sha256((self.password + key["salt"]).encode()).digest())
+        key["password"] = "01" + secret_box.seal(hashed)[2:]
+        settings["unlock_pin"] = secret_box.seal(PIN.encode())
+        settings.setdefault("options", {}).update({**self.open_options(), **NARROW, **LOCKED})
+        self.write(app, "", key)
+        self.write(app, "2", settings)
+
     def add_rest(self, app, root=False):
         """What has no command, into the settings of the stopped app."""
         _, settings = self.read(app, root)
@@ -238,7 +261,7 @@ class Profile:
         options = settings.setdefault("options", {})
         options["2fa"] = json.dumps({"name": "e2e", "secret": sealed(self.totp), "digits": 6, "created_at": now}, separators=(",", ":"))
         options["bot"] = json.dumps({"token": sealed(b"1:e2e"), "chat_id": "1"}, separators=(",", ":"))
-        self.write_settings(app, settings, root)
+        self.write(app, "2", settings, root)
 
     def is_set(self, facts):
         """The profile has everything before the update or the install."""
@@ -289,7 +312,7 @@ class Profile:
         text = self.home(NEW, "home")
         self.check(f"{what}: the home page has no notice", text and not re.search(r"didn.?t take over", text, re.I))
         self.quit(NEW)
-        answer = self.call(what.replace(" ", "-"), program, "127.0.0.1", self.password)
+        answer = self.call(what.replace(" ", "-"), program, f"127.0.0.1:{DIRECT}", self.password)
         self.check(f"{what}: the password and the two-factor code let the caller in", answer == "2fa, then in", answer)
 
     def marked(self):
@@ -301,32 +324,43 @@ class Profile:
         lines = [line.split("\t") for line in sh("swift", HERE / "windows.swift", "neodesk")[1].splitlines()]
         return [w for w in lines if len(w) == 6 and w[4] == "layer=0" and (pid is None or w[1] == str(pid))]
 
-    def text(self, name, pid=None):
-        """The text in the app's windows, which are also kept as pictures."""
+    def text(self, name, pid=None, click=None):
+        """The text in the app's windows, which are also kept as pictures.
+        Clicks on the text `click`."""
         found = []
         for window in self.windows(pid):
             self.shots += 1
             picture = self.out / f"{self.shots:02d}-{name}.png"
             sh("screencapture", "-x", "-o", "-l", window[0], picture)
-            found.append(sh(self.work / "read_text", picture)[1])
+            for line in sh(self.work / "read_text", picture)[1].splitlines():
+                place, _, text = line.partition("\t")
+                found.append(text)
+                if click and text.strip() == click:
+                    left, top, width, height = map(float, re.findall(r"-?[\d.]+", window[5]))
+                    x, y = map(float, place.split())
+                    sh(self.work / "click", left + x * width, top + y * height)
         return "\n".join(found)
 
     def home(self, app, name):
         """The text on the home page of the app, started as a person does."""
         sh("open", "-a", f"/Applications/{app}.app")
-        time.sleep(25)
-        text = self.text(name)
-        self.info(f"{name}: the text in the window", " ".join(text.split())[:900])
-        return " ".join(text.split())
+        time.sleep(20)
+        text = lambda: " ".join(self.text(name).split())  # noqa: E731
+        last = [""]
+
+        def ready():
+            last[0] = text()
+            return last[0] and "service isn't running" not in last[0].replace("\u2019", "'")
+        self.check(f"{name}: the app doesn't say that its service isn't running", wait_for(ready, 60, 5))
+        self.info(f"{name}: the text in the window", last[0][:1200])
+        return last[0]
 
     def quit(self, app):
-        sh("osascript", "-e", f'quit app "{app}"')
-        time.sleep(3)
-        # The window only, not the agent
+        # The window only: "quit app" also ends the agent
         for line in sh("ps", "-axo", "pid=,command=")[1].splitlines():
             if line.strip().endswith(f"/Applications/{app}.app/Contents/MacOS/{app}"):
                 sh("sudo", "kill", line.split()[0])
-        time.sleep(2)
+        time.sleep(3)
 
     def code(self):
         if time.time() % 30 > 20:
@@ -342,12 +376,13 @@ class Profile:
         home.mkdir()
         caller = subprocess.Popen([str(program), "--connect", target, "--password", password], env={**os.environ, "HOME": str(home)},
                                   stdout=(self.out / "caller.log").open("ab"), stderr=subprocess.STDOUT)
+        # A direct connection has no server that vouches for the other computer
         said = lambda text: "2fa" if re.search(r"two.?factor|verification code|2fa", text, re.I) else "wrong" if re.search(r"wrong password", text, re.I) else ""  # noqa: E731
         try:
             last = [""]
 
             def answer():
-                last[0] = self.text(what, caller.pid)
+                last[0] = self.text(what, caller.pid, click="Continue")
                 return said(last[0])
             got = wait_for(answer, 60, 3) or " ".join(last[0].split())[:300]
             if got == "2fa":
@@ -397,19 +432,24 @@ def main():
             time.sleep(20)
         identity = wait_for(lambda: (found := re.findall(r"^\d{6,}$", sh(program, "--get-id")[1], re.M)) and found[-1], 90) or ""
         check("before: the app has an ID", identity, sh(program, "--version")[1].strip()[-40:])
-        p.set_commands(program)
-        time.sleep(5)
+        if kind != "first":
+            p.set_commands(program)
+            time.sleep(5)
         stop_app(p, old_app)
+        if kind == "first":
+            p.write_all(old_app)
         p.add_rest(old_app)
-        start_app(p, old_app, kind)
         since = int(time.time())
-        check("before: the app reaches its server, through the proxy", wait_for(lambda: p.online(identity), 120, 3) and p.through_proxy(since), p.through_proxy(since)[-1:])
+        start_app(p, old_app, kind)
+        check("before: the app reaches its server, through the proxy", wait_for(lambda: p.registered(identity, since), 120, 3) and p.through_proxy(since), p.through_proxy(since)[-1:])
         before = p.facts(old_app)
         owners = sh("stat", "-f", "%Su", *p.folder(old_app).glob(f"{old_app}*.toml"))[1].split()
         check("before: the settings files are the person's own", set(owners) == {p.user}, owners)
         p.is_set(before)
-        if kind == "update":
-            check("before: the password opens the Mac, and it asks for the two-factor code", p.call("before", program, "127.0.0.1", p.password).startswith("2fa"))
+        answer = p.call("before", program, f"127.0.0.1:{DIRECT}", p.password)
+        check("before: the password opens the Mac, and it asks for the two-factor code", answer.startswith("2fa"), answer)
+        if kind != "update":
+            stop_app(p, old_app)  # The app's own server, which has no service
         check("before: no service of the app has noted an install", not p.marked())
         jobs = [f for f in (DAEMON, AGENT) if Path(f).exists()]
         check(f"before: the background service is {'' if kind == 'update' else 'not '}installed", len(jobs) == (2 if kind == "update" else 0), jobs)
@@ -445,12 +485,12 @@ def main():
 
         if whole:
             check("after: the app reaches its server, through the proxy", wait_for(lambda: p.online(identity), 120, 3) and p.through_proxy(since), p.through_proxy(since)[-1:])
-            answer = p.call("after", new_program, "127.0.0.1", p.password)
+            answer = p.call("after", new_program, f"127.0.0.1:{DIRECT}", p.password)
             check("after: the password opens the Mac, and it asks for the two-factor code", answer.startswith("2fa"), answer)
             check("after: the two-factor code lets the caller in", answer == "2fa, then in", answer)
         else:
             check("after: the app uses no proxy", not p.through_proxy(installed), p.through_proxy(installed)[-2:])
-            listening = sh("nc", "-z", "-w", "3", "127.0.0.1", "21118")[0] == 0
+            listening = sh("nc", "-z", "-w", "3", "127.0.0.1", DIRECT)[0] == 0
             check("after: direct access is off", not listening)
 
         # Everything is the service's own by now: it stays over a restart
@@ -462,9 +502,13 @@ def main():
             check("after a restart: the app reaches its server", wait_for(lambda: p.online(identity), 120, 3))
         else:
             # The way to set them again: an administrator, for this Mac
-            sh("sudo", "-H", new_program, "--password", "New-" + p.password)
+            for command in (("--password", "New-" + p.password), ("--option", "direct-access-port", DIRECT), ("--option", "direct-server", "Y")):
+                sh("sudo", "-H", new_program, *command)
             again = wait_for(lambda: p.facts(NEW, root=True)["password"], 30)
             check("an administrator sets a new password", again and again != before["password"])
+            time.sleep(10)
+            answer = p.call("old-password", new_program, f"127.0.0.1:{DIRECT}", p.password)
+            check("the password from before opens nothing", answer == "wrong", answer)
     finally:
         sh("screencapture", "-x", out / "screen.png")
         logs = f"for f in /var/root/Library/Logs/NeoDesk*/*.log /var/root/Library/Logs/NeoDesk*/*/*.log; do echo \"== $f\"; tail -n 300 \"$f\"; done"
@@ -515,7 +559,9 @@ def start_app(p, app, kind):
     if kind == "update":
         sh("launchctl", "load", "-w", AGENT)
     else:
-        sh("open", "-a", f"/Applications/{app}.app")
+        # What the app's window runs in itself without a service. A window
+        # would take the test's call over
+        p.children.append(subprocess.Popen([f"/Applications/{app}.app/Contents/MacOS/{app}", "--server"], stdout=(p.out / "server-of-the-app.log").open("ab"), stderr=subprocess.STDOUT))
     time.sleep(20)
 
 
