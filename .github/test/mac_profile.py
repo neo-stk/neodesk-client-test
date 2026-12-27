@@ -312,7 +312,7 @@ class Profile:
         text = self.home(NEW, "home")
         self.check(f"{what}: the home page has no notice", text and not re.search(r"didn.?t take over", text, re.I))
         self.quit(NEW)
-        answer = self.call(what.replace(" ", "-"), program, f"127.0.0.1:{DIRECT}", self.password)
+        answer = self.call(what.replace(" ", "-"), program, identity, self.password)
         self.check(f"{what}: the password and the two-factor code let the caller in", answer == "2fa, then in", answer)
 
     def marked(self):
@@ -369,11 +369,17 @@ class Profile:
         at = digest[-1] & 15
         return f"{(struct.unpack('>I', digest[at:at + 4])[0] & 0x7FFFFFFF) % 1000000:06d}"
 
-    def call(self, what, program, target, password):
+    def call(self, what, program, target, password, server=SERVER_NAME):
         """Connects to this Mac as another computer would, a second app with a
-        home of its own. The answer: 2fa, wrong, or what its window says."""
+        home of its own: to its ID through `server`, or straight to its address,
+        which only 1.5.0 takes. The answer: 2fa, wrong, or what its window says."""
         home = Path(f"/tmp/nd-caller-{self.shots}")
-        home.mkdir()
+        folder = home / "Library/Preferences" / self.folder(program.name).name
+        folder.mkdir(parents=True)
+        settings = {"options": {"custom-rendezvous-server": server, "relay-server": server, "key": self.key}}
+        if server == SERVER_NAME:
+            settings["socks"] = {"proxy": f"127.0.0.1:{PROXY_PORT}", "username": self.proxy_login[0], "password": secret_box.seal(self.proxy_login[1].encode())}
+        (folder / f"{program.name}2.toml").write_text(to_toml(settings), encoding="utf-8")
         caller = subprocess.Popen([str(program), "--connect", target, "--password", password], env={**os.environ, "HOME": str(home)},
                                   stdout=(self.out / "caller.log").open("ab"), stderr=subprocess.STDOUT)
         # A direct connection has no server that vouches for the other computer
@@ -446,7 +452,7 @@ def main():
         owners = sh("stat", "-f", "%Su", *p.folder(old_app).glob(f"{old_app}*.toml"))[1].split()
         check("before: the settings files are the person's own", set(owners) == {p.user}, owners)
         p.is_set(before)
-        answer = p.call("before", program, f"127.0.0.1:{DIRECT}", p.password)
+        answer = p.call("before", program, identity if kind == "first" else f"127.0.0.1:{DIRECT}", p.password)
         check("before: the password opens the Mac, and it asks for the two-factor code", answer.startswith("2fa"), answer)
         if kind != "update":
             stop_app(p, old_app)  # The app's own server, which has no service
@@ -485,7 +491,7 @@ def main():
 
         if whole:
             check("after: the app reaches its server, through the proxy", wait_for(lambda: p.online(identity), 120, 3) and p.through_proxy(since), p.through_proxy(since)[-1:])
-            answer = p.call("after", new_program, f"127.0.0.1:{DIRECT}", p.password)
+            answer = p.call("after", new_program, identity, p.password)
             check("after: the password opens the Mac, and it asks for the two-factor code", answer.startswith("2fa"), answer)
             check("after: the two-factor code lets the caller in", answer == "2fa, then in", answer)
         else:
@@ -501,13 +507,14 @@ def main():
         if whole:
             check("after a restart: the app reaches its server", wait_for(lambda: p.online(identity), 120, 3))
         else:
-            # The way to set them again: an administrator, for this Mac
-            for command in (("--password", "New-" + p.password), ("--option", "direct-access-port", DIRECT), ("--option", "direct-server", "Y")):
+            # The way to set them again: an administrator, for this Mac. The
+            # server under an address that needs no proxy
+            for command in (("--password", "New-" + p.password), ("--option", "relay-server", "127.0.0.1"), ("--option", "custom-rendezvous-server", "127.0.0.1")):
                 sh("sudo", "-H", new_program, *command)
             again = wait_for(lambda: p.facts(NEW, root=True)["password"], 30)
             check("an administrator sets a new password", again and again != before["password"])
-            time.sleep(10)
-            answer = p.call("old-password", new_program, f"127.0.0.1:{DIRECT}", p.password)
+            check("with a server it reaches, the Mac is online", wait_for(lambda: p.online(identity), 120, 3))
+            answer = p.call("old-password", new_program, identity, p.password, "127.0.0.1")
             check("the password from before opens nothing", answer == "wrong", answer)
     finally:
         sh("screencapture", "-x", out / "screen.png")
