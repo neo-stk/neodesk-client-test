@@ -22,7 +22,7 @@ on:
         description: "mac-release-update: what to update from instead of the newest published release: a release (desktop-v1.6.1), or a run of the Desktop release workflow whose service runs from a copy (kinds trial and lost; the same run as desktop_run_next: that build, repacked as the next version)"
         default: ""
       mac_matrix:
-        description: "mac-release-update: the Macs and kinds to run, as a JSON list"
+        description: "mac-release-update, mac-profile: the Macs and kinds to run, as a JSON list; mac-profile also takes who, person or admin"
         default: '[{"os":"macos-15-intel","kind":"silent"},{"os":"macos-15-intel","kind":"password"},{"os":"xcode-27","kind":"silent"},{"os":"xcode-27","kind":"password"}]'
       source_repo:
         description: "Repository of the runs and of the old releases"
@@ -37,7 +37,7 @@ on:
         description: "NeoDesk server release the apps join"
         default: v3.6.0
       jobs:
-        description: "Jobs to run: macos windows linux tests updater mac-release-update installer lock lock-mac mac-sockets portable-win display-record pair; mac-signed-out: terminal and files on a managed Mac while nobody is signed in, on the Macs console_matrix names (see the job); password-kept: the permanent password still opens a session after an update from old_desktop to desktop_run, on Windows; mesh: an unmodified MeshCentral agent on Windows with the server of console_server_ref; updater-release: updater, starting from the released old_desktop"
+        description: "Jobs to run: macos windows linux tests updater mac-release-update mac-profile installer lock lock-mac mac-sockets portable-win display-record pair; mac-signed-out: terminal and files on a managed Mac while nobody is signed in, on the Macs console_matrix names (see the job); password-kept: the permanent password still opens a session after an update from old_desktop to desktop_run, on Windows; mesh: an unmodified MeshCentral agent on Windows with the server of console_server_ref; updater-release: updater, starting from the released old_desktop"
         default: "macos windows linux tests"
       firewall_headless_run:
         description: "installer: Headless artifact run for the firewall cases. When set, exercise firewall rules for all three apps using the supplied installer builds."
@@ -111,7 +111,7 @@ env:
 
 jobs:
   server-darwin:
-    if: contains(inputs.jobs, 'macos')
+    if: contains(inputs.jobs, 'macos') || contains(inputs.jobs, 'mac-profile')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -771,6 +771,80 @@ jobs:
         if: always()
         with:
           name: mac-release-update-${{ matrix.os }}-${{ matrix.kind }}
+          path: out
+
+  # What Desktop on macOS keeps of the profile of the person at the screen:
+  # an update of old_desktop (kind update), a first install of the service
+  # (first, no-service; mac_profile.py), and the update by the app's own
+  # updater from 1.6.1 (updater; mac_release_update.py). The builds are the
+  # Mac's own of desktop_run and desktop_run_next.
+  mac-profile:
+    needs: server-darwin
+    if: contains(inputs.jobs, 'mac-profile')
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.mac_matrix) }}
+    name: mac-profile ${{ matrix.kind }} ${{ matrix.who }} ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: .github/test
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/checkout@v5
+        with:
+          repository: ${{ inputs.source_repo }}
+          ref: ${{ matrix.kind == 'updater' && 'desktop-v1.6.1' || inputs.old_desktop }}
+          path: old-src
+          sparse-checkout: src/platform
+      - uses: actions/download-artifact@v4
+        with:
+          name: neodesk-server-darwin
+          path: server
+      - name: Fetch the release and the build
+        env:
+          TAG: ${{ matrix.kind == 'updater' && 'desktop-v1.6.1' || inputs.old_desktop }}
+          RUNS: ${{ inputs.desktop_run }} ${{ inputs.desktop_run_next }}
+        run: |
+          set -euo pipefail
+          arch=aarch64 go=arm64
+          if [ "$(uname -m)" = x86_64 ]; then arch=x86_64 go=amd64; fi
+          gh release download "$TAG" -R "$SRC" -p "neodesk-*-macos-$arch.dmg" -D old
+          mkdir new
+          for run in $RUNS; do
+            gh run download "$run" -R "$SRC" -n "neodesk-unsigned-macos-$arch" -D "raw/$run" || continue
+            dmg="$(find "raw/$run" -name '*.dmg' | head -n1)"
+            mount="$(mktemp -d)"; hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$dmg" >/dev/null
+            version="$(/usr/libexec/PlistBuddy -c 'Print :NDVersion' "$mount"/*.app/Contents/Info.plist)"
+            hdiutil detach "$mount" -force >/dev/null
+            cp "$dmg" "new/neodesk-$version-macos-$arch.dmg"
+            break
+          done
+          ls old new
+          printf 'OLD_DMG=%s\nNEW_DMG=%s\nNEW_VERSION=%s\n' "$PWD/$(ls old/*.dmg)" "$PWD/$(ls new/*.dmg)" "$version" >> "$GITHUB_ENV"
+          chmod +x "server/neodesk-server-darwin-$go"
+          echo "SERVER_BIN=$PWD/server/neodesk-server-darwin-$go" >> "$GITHUB_ENV"
+          python3 -m pip install --quiet cryptography pynacl
+      - name: Keep the published releases out of reach
+        run: bash .github/test/published-releases.sh block
+      - name: The profile
+        env:
+          KIND: ${{ matrix.kind == 'updater' && 'silent' || matrix.kind }}
+          WHO: ${{ matrix.who }}
+          OLD_SRC: ${{ github.workspace }}/old-src
+          OUT: ${{ github.workspace }}/out
+        run: python3 .github/test/${{ matrix.kind == 'updater' && 'mac_release_update' || 'mac_profile' }}.py
+      - name: Put the hosts file back
+        if: always()
+        run: bash .github/test/published-releases.sh allow
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac-profile-${{ matrix.kind }}-${{ matrix.who }}-${{ matrix.os }}
           path: out
 
   # The console built from server main with the renamed apps, end to end
