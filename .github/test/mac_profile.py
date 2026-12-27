@@ -145,7 +145,8 @@ class Profile:
             env={**os.environ, "ENROLLMENT_MODE": "open", "RELAY_SERVERS": "127.0.0.1:21117"}, stdout=(self.out / "server.log").open("ab"), stderr=subprocess.STDOUT))
         self.start_proxy()
         public = folder / "id_ed25519.pub"
-        self.check("the server runs", wait_for(lambda: self.api("/api/health") is not None and public.exists(), 60))
+        # It asks for the time first, which takes long where names don't resolve
+        self.check("the server runs", wait_for(lambda: self.api("/api/health") is not None and public.exists(), 300))
         self.key = public.read_text().strip()
         self.check("nothing but the proxy knows the server's name", sh("curl", "-s", "--max-time", "5", f"http://{SERVER_NAME}:21114/api/health")[0] == 6)
         code, out = sh("curl", "-sf", "--socks5-hostname", f"{':'.join(self.proxy_login)}@127.0.0.1:{PROXY_PORT}", f"http://{SERVER_NAME}:21114/api/health")
