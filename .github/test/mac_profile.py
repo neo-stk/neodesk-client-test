@@ -134,7 +134,7 @@ class Profile:
         folder.mkdir()
         self.children.append(subprocess.Popen(
             [os.environ["SERVER_BIN"], "-init-admin-pass", self.admin_password, "-db", "./e2e.sqlite3", "-key-file", "./id_ed25519"], cwd=folder,
-            env={**os.environ, "ENROLLMENT_MODE": "open"}, stdout=(self.out / "server.log").open("ab"), stderr=subprocess.STDOUT))
+            env={**os.environ, "ENROLLMENT_MODE": "open", "RELAY_SERVERS": "127.0.0.1:21117"}, stdout=(self.out / "server.log").open("ab"), stderr=subprocess.STDOUT))
         self.children.append(subprocess.Popen([sys.executable, str(HERE / "socks_proxy.py"), str(PROXY_PORT), *self.proxy_login, SERVER_NAME, str(self.proxy_log)]))
         public = folder / "id_ed25519.pub"
         self.check("the server runs", wait_for(lambda: self.api("/api/health") is not None and public.exists(), 60))
@@ -295,6 +295,8 @@ class Profile:
 
     def add_rest_with_service(self):
         """add_rest for a Mac whose service holds the settings."""
+        # The agent took the commands and hands them on
+        self.check("before: the service has the password", wait_for(lambda: self.facts(NEW, root=True)["password"], 60))
         sh("launchctl", "bootout", f"gui/{self.uid}/sk.neode.neodesk_server")
         sh("sudo", "launchctl", "bootout", SERVICE)
         time.sleep(8)
