@@ -6,7 +6,9 @@ the first time (test repo only).
 KIND=update: the released NeoDesk Client (1.5.0) with its background service.
 NeoDesk Desktop is put into Applications, started, and installs its service.
 KIND=first: NeoDesk Desktop alone, used without a service, which it then
-installs.
+installs. The API address is http, so a person's proxy stays behind.
+KIND=first-id: the same with an ID server only, whose API address is http too.
+KIND=first-https: the same with an https API, so a person's proxy comes over.
 KIND=no-service: the released NeoDesk Client, used without a service; then
 NeoDesk Desktop as in KIND=update.
 The update by the app's own updater is KIND=silent of mac_release_update.py,
@@ -17,7 +19,9 @@ WHO=admin: it stays one.
 
 The profile has a password, an unlock PIN, two-factor authentication, a
 Telegram bot, a trusted device, a proxy, and open and locked settings. The
-server's name leads somewhere only through the proxy (socks_proxy.py).
+server's name leads somewhere only through the proxy (socks_proxy.py). With
+KIND=first and first-https so does the address of the API, one that is nobody's
+(192.0.2.0/24).
 
 Set with the app's own commands: the password, the PIN and the settings.
 Written into the settings files, as the app writes them: the proxy, two-factor
@@ -50,6 +54,9 @@ NEW, OLD = "NeoDesk Desktop", "NeoDesk Client"
 DAEMON, AGENT = "/Library/LaunchDaemons/sk.neode.neodesk_service.plist", "/Library/LaunchAgents/sk.neode.neodesk_server.plist"
 SERVICE = "system/sk.neode.neodesk_service"
 SERVER_NAME = "desk.e2e.invalid"
+# The app looks this name up itself, in the hosts file
+API_NAME, API_ADDRESS, API_PORT = "api.e2e.invalid", "192.0.2.10", 8443
+HTTPS_API = f"https://{API_NAME}:{API_PORT}"
 PROXY_PORT = 1081
 # Not the default 21118, which the server has on this computer
 DIRECT = "21888"
@@ -58,7 +65,7 @@ NARROW = {"enable-terminal": "N", "enable-lan-discovery": "N", "ip-blacklist": "
           "whitelist": "127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"}
 LOCKED = {"access-mode": "custom", "approve-mode": "password", "verification-method": "use-both-passwords", "direct-server": "Y",
           "direct-access-port": DIRECT, "allow-remote-config-modification": "Y", "enable-record-session": "N"}
-NOTE = "nd-locks-left"
+NOTE, PROXY_NOTE = "nd-locks-left", "nd-install-proxy"
 
 
 def sh(*args, timeout=120, **more):
@@ -112,6 +119,7 @@ class Profile:
         self.user, self.uid = sh("id", "-un")[1].strip(), os.getuid()
         self.proxy_log = self.out / "proxy.log"
         self.children, self.key, self.shots = [], "", 0
+        self.api_server = "http://127.0.0.1:21114"
 
     # --- the lab ------------------------------------------------------------
 
@@ -121,10 +129,20 @@ class Profile:
         sh("sudo", "sh", "-c", f"echo '{self.user} ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/e2e; chmod 440 /etc/sudoers.d/e2e")
         if who == "person":
             sh("sudo", "dseditgroup", "-o", "edit", "-d", self.user, "-t", "user", "admin")
+        # macOS answers from before for a moment
+        wait_for(lambda: self.is_admin()[0] == (who == "admin"), 60)
+        self.stays(who)
+
+    def is_admin(self):
+        """Whether the account is an administrator, as the app asks macOS."""
         code, out = sh("/usr/sbin/dseditgroup", "-o", "checkmember", "-m", self.user, "admin")
+        return code == 0, out.strip()
+
+    def stays(self, who, when=""):
+        admin, out = self.is_admin()
         console = sh("stat", "-f", "%Su", "/dev/console")[1].strip()
-        self.check(f"the account at the screen is {'an administrator' if who == 'admin' else 'no administrator'}",
-                   (code == 0) == (who == "admin") and console == self.user, f"{out.strip()} / at the screen: {console}")
+        self.check(f"{when}the account at the screen is {'an administrator' if who == 'admin' else 'no administrator'}",
+                   admin == (who == "admin") and console == self.user, f"{out} / at the screen: {console}")
 
     def start(self):
         """The server, and the proxy that alone knows its name."""
@@ -135,9 +153,10 @@ class Profile:
         self.children.append(subprocess.Popen(
             [os.environ["SERVER_BIN"], "-init-admin-pass", self.admin_password, "-db", "./e2e.sqlite3", "-key-file", "./id_ed25519"], cwd=folder,
             env={**os.environ, "ENROLLMENT_MODE": "open", "RELAY_SERVERS": "127.0.0.1:21117"}, stdout=(self.out / "server.log").open("ab"), stderr=subprocess.STDOUT))
-        self.children.append(subprocess.Popen([sys.executable, str(HERE / "socks_proxy.py"), str(PROXY_PORT), *self.proxy_login, SERVER_NAME, str(self.proxy_log)]))
+        self.start_proxy()
         public = folder / "id_ed25519.pub"
-        self.check("the server runs", wait_for(lambda: self.api("/api/health") is not None and public.exists(), 60))
+        # It asks for the time first, which takes long where names don't resolve
+        self.check("the server runs", wait_for(lambda: self.api("/api/health") is not None and public.exists(), 300))
         self.key = public.read_text().strip()
         self.check("nothing but the proxy knows the server's name", sh("curl", "-s", "--max-time", "5", f"http://{SERVER_NAME}:21114/api/health")[0] == 6)
         code, out = sh("curl", "-sf", "--socks5-hostname", f"{':'.join(self.proxy_login)}@127.0.0.1:{PROXY_PORT}", f"http://{SERVER_NAME}:21114/api/health")
@@ -145,6 +164,31 @@ class Profile:
         for tool in ("read_text", "click"):
             code, out = sh("swiftc", "-O", "-o", self.work / tool, HERE / f"{tool}.swift", timeout=300)
             self.check(f"{tool} is built", code == 0, out[-300:])
+
+    def start_proxy(self):
+        self.proxy = subprocess.Popen([sys.executable, str(HERE / "socks_proxy.py"), str(PROXY_PORT), *self.proxy_login, f"{SERVER_NAME},{API_NAME},{API_ADDRESS}", str(self.proxy_log)])
+        self.children.append(self.proxy)
+
+    def start_http(self):
+        """The server's API as http, under a name whose address is nobody's."""
+        sh("sudo", "sh", "-c", f"echo '{API_ADDRESS} {API_NAME} # neodesk-no-releases' >> /etc/hosts; dscacheutil -flushcache; killall -HUP mDNSResponder")
+        self.api_server = f"http://{API_NAME}:21114"
+        code, out = sh("curl", "-s", "--max-time", "8", f"{self.api_server}/api/health")
+        self.check("the http API doesn't answer directly", code in (7, 28), f"curl {code} {out[:200]}")
+
+    def start_https(self):
+        """The same as https."""
+        folder = self.work / "tls"
+        sh(sys.executable, HERE / "fake_github.py", "make-cert", folder, API_NAME)
+        sh("sudo", "security", "add-trusted-cert", "-d", "-r", "trustRoot", "-k", "/Library/Keychains/System.keychain", folder / "ca.pem")
+        sh("sudo", "sh", "-c", f"echo '{API_ADDRESS} {API_NAME} # neodesk-no-releases' >> /etc/hosts; dscacheutil -flushcache; killall -HUP mDNSResponder")
+        self.children.append(subprocess.Popen([sys.executable, str(HERE / "tls_front.py"), str(API_PORT), "21114", str(folder / "server.pem"), str(folder / "server.key")]))
+        self.api_server = HTTPS_API
+        time.sleep(3)
+        code, out = sh("curl", "-s", "--max-time", "8", "--cacert", folder / "ca.pem", f"{HTTPS_API}/api/health")
+        self.check("the https API doesn't answer directly", code in (7, 28), f"curl {code} {out[:200]}")
+        code, out = sh("curl", "-s", "--max-time", "8", "--cacert", folder / "ca.pem", "--socks5", f"{':'.join(self.proxy_login)}@127.0.0.1:{PROXY_PORT}", f"{HTTPS_API}/api/health")
+        self.check("the https API answers through the proxy", code == 0 and "ok" in out, f"curl {code} {out[:200]}")
 
     def stop(self):
         for child in self.children:
@@ -170,9 +214,15 @@ class Profile:
         lines = (self.out / "server.log").read_text(errors="replace").splitlines()
         return any(f"PK registered for {identity} " in line and time.mktime(time.strptime(line[:19], "%Y/%m/%d %H:%M:%S")) >= since for line in lines if line[:2] == "20")
 
-    def through_proxy(self, since):
+    def through_proxy(self, since, target=f"{SERVER_NAME}:21116"):
         lines = self.proxy_log.read_text().splitlines() if self.proxy_log.exists() else []
-        return [line for line in lines if int(line.split()[0]) >= since and line.split()[1] == f"{SERVER_NAME}:21116" and line.endswith(" connected")]
+        return [line for line in lines if int(line.split()[0]) >= since and line.split()[1] == target and line.endswith(" connected")]
+
+    def carried(self, since, target):
+        """The bytes there and back of the connections to it that ended."""
+        lines = self.proxy_log.read_text().splitlines()
+        counts = [re.search(r"ended, (\d+) bytes there and (\d+) back", line) for line in lines if int(line.split()[0]) >= since and line.split()[1] == target]
+        return [sum(int(m[i]) for m in counts if m) for i in (1, 2)]
 
     # --- the settings files -------------------------------------------------
 
@@ -220,10 +270,11 @@ class Profile:
             "proxy": f"{socks['proxy']} {socks.get('username')} {short(opened(socks.get('password', '')))}" if socks.get("proxy") else "",
             "options": {name: options.get(name, "") for name in (*self.open_options(), *NARROW, *LOCKED)},
             "note": options.get(NOTE, ""),
+            "note about the proxy": options.get(PROXY_NOTE, ""),
         }
 
     def open_options(self):
-        return {"custom-rendezvous-server": SERVER_NAME, "relay-server": SERVER_NAME, "api-server": "http://127.0.0.1:21114",
+        return {"custom-rendezvous-server": SERVER_NAME, "relay-server": SERVER_NAME, **({"api-server": self.api_server} if self.api_server else {}),
                 "key": self.key, "profile-test-marker": "kept", "enable-check-update": "N"}
 
     def said(self, name, facts):
@@ -275,7 +326,7 @@ class Profile:
             self.check(f"{what}: the same {name}", after[name] and after[name] == before[name], f"{before[name]} / {after[name]}")
         changed = {k: (v, after["options"][k]) for k, v in before["options"].items() if after["options"][k] != v}
         self.check(f"{what}: the same settings, open and locked", not changed, changed)
-        self.check(f"{what}: no note that something stayed behind", not after["note"], after["note"])
+        self.check(f"{what}: no note that something stayed behind", not after["note"] and not after["note about the proxy"], f"{after['note']} {after['note about the proxy']}")
         # A release from before 1.7 stored trusted devices in another form,
         # which the app drops when it reads them
         self.info(f"{what}: trusted devices", f"{before['trusted devices']} / {after['trusted devices']}")
@@ -286,8 +337,14 @@ class Profile:
             self.check(f"{what}: the same {name}", after[name] and after[name] == before[name], f"{before[name]} / {after[name]}")
         came = {k: after["options"][k] for k in (*self.open_options(), *NARROW)}
         self.check(f"{what}: the server, the open settings and what only narrows access came over", came == {**self.open_options(), **NARROW}, came)
-        for name in ("password", "unlock PIN", "two-factor authentication", "Telegram bot", "trusted devices", "proxy"):
+        for name in ("password", "unlock PIN", "two-factor authentication", "Telegram bot", "trusted devices"):
             self.check(f"{what}: {name} stayed behind", not after[name], after[name])
+        if self.api_server == HTTPS_API:
+            self.check(f"{what}: the proxy came over, with its user and password", after["proxy"] and after["proxy"] == before["proxy"], f"{before['proxy']} / {after['proxy']}")
+        else:
+            self.check(f"{what}: proxy stayed behind", not after["proxy"], after["proxy"])
+        wanted = f"127.0.0.1:{PROXY_PORT}" if self.api_server == HTTPS_API else "left"
+        self.check(f"{what}: the service notes what became of the proxy", after["note about the proxy"] == wanted, after["note about the proxy"])
         locked = {k: after["options"][k] for k in LOCKED if after["options"][k]}
         self.check(f"{what}: the other locked settings stayed behind", not locked, locked)
         self.check(f"{what}: the service notes it", after["note"] == "2fa", after["note"])
@@ -316,6 +373,64 @@ class Profile:
         self.quit(NEW)
         answer = self.call(what.replace(" ", "-"), program, identity, self.password)
         self.check(f"{what}: the password and the two-factor code let the caller in", answer == "2fa, then in", answer)
+
+    def set_proxy_again(self):
+        """What an administrator sets in the settings: the proxy, written into
+        the stopped service's settings, as no command sets it."""
+        sh("launchctl", "bootout", f"gui/{self.uid}/sk.neode.neodesk_server")
+        sh("sudo", "launchctl", "bootout", SERVICE)
+        time.sleep(8)
+        _, settings = self.read(NEW, root=True)
+        settings["socks"] = {"proxy": f"127.0.0.1:{PROXY_PORT}", "username": self.proxy_login[0], "password": secret_box.seal(self.proxy_login[1].encode())}
+        self.write(NEW, "2", settings, root=True)
+        sh("sudo", "launchctl", "bootstrap", "system", DAEMON)
+        sh("launchctl", "bootstrap", f"gui/{self.uid}", AGENT)
+        time.sleep(20)
+
+    def only_through_proxy(self, identity, installed):
+        """The Mac is online through the proxy, and not without it."""
+        self.check("after: the app reaches its server, through the proxy", wait_for(lambda: self.online(identity), 120, 3) and self.through_proxy(installed), self.through_proxy(installed)[-1:])
+        api = f"{API_ADDRESS}:{API_PORT}"
+        self.check("after: the app reaches the https API, through the proxy", wait_for(lambda: self.carried(installed, api)[1] > 0, 120, 3),
+                   f"{len(self.through_proxy(installed, api))} connections, bytes there and back {self.carried(installed, api)}")
+        self.proxy.kill()
+        time.sleep(2)
+        off = int(time.time())
+        self.check("while the proxy is off, the Mac is offline", wait_for(lambda: not self.online(identity), 180, 3))
+        # The server notes a computer as last online when it marks it offline,
+        # and says for 30 seconds more that it is online
+        time.sleep(75)
+        self.check("and stays offline", not self.online(identity))
+        self.check(f"in the {time.time() - off:.0f} seconds without the proxy nothing of the Mac reached the server", not self.registered(identity, off))
+        self.start_proxy()
+        self.check("with the proxy again, the Mac is online", wait_for(lambda: self.online(identity), 180, 3))
+
+    def asked(self, program):
+        """The text of macOS' question for the password, as the person's install
+        shows it. Nobody answers it: the question is ended and nothing is
+        installed."""
+        there = lambda: sh("pgrep", "-x", "SecurityAgent")[0] == 0  # noqa: E731
+        install = subprocess.Popen([str(program), "--install-service"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            if not wait_for(there, 60, 1):
+                return ""
+            time.sleep(4)
+            picture = self.out / "question-for-the-password.png"
+            window = [line.split("\t")[0] for line in sh("swift", HERE / "windows.swift", "securityagent")[1].splitlines() if line.count("\t") == 5]
+            sh("screencapture", "-x", *(("-o", "-l", window[0]) if window else ()), picture)
+            # The question's text is small for the reader
+            large = self.work / "question.png"
+            width = int(sh("sips", "-g", "pixelWidth", picture)[1].split()[-1])
+            sh("sips", "--resampleWidth", width * 3, picture, "--out", large)
+            return " ".join(line.partition("\t")[2] for line in sh(self.work / "read_text", large)[1].splitlines())
+        finally:
+            sh("sudo", "pkill", "-x", "SecurityAgent")
+            try:
+                install.wait(60)
+            except subprocess.TimeoutExpired:
+                install.kill()
+            sh("pkill", "-x", "osascript")
+            time.sleep(3)
 
     def marked(self):
         return sh("sudo", "test", "-e", self.folder(NEW, True) / f"{NEW}.installed")[0] == 0
@@ -427,12 +542,19 @@ def main():
 
     p = Profile(out, check, lambda name, detail="": record("INFO", name, detail))
     new_program = Path(f"/Applications/{NEW}.app/Contents/MacOS/{NEW}")
-    old_app = NEW if kind == "first" else OLD
+    first = kind.startswith("first")
+    old_app = NEW if first else OLD
     program = Path(f"/Applications/{old_app}.app/Contents/MacOS/{old_app}")
     try:
         p.signed_in_as(who)
         p.start()
-        put_app(Path(os.environ["NEW_DMG"] if kind == "first" else os.environ["OLD_DMG"]), old_app, p.user if who == "admin" else "root")
+        if kind == "first-https":
+            p.start_https()
+        elif kind == "first":
+            p.start_http()
+        elif kind == "first-id":
+            p.api_server = ""
+        put_app(Path(os.environ["NEW_DMG"] if first else os.environ["OLD_DMG"]), old_app, p.user if who == "admin" else "root")
         if kind == "update":
             install_released(p, Path(os.environ["OLD_SRC"]))
         else:
@@ -440,11 +562,11 @@ def main():
             time.sleep(20)
         identity = wait_for(lambda: (found := re.findall(r"^\d{6,}$", sh(program, "--get-id")[1], re.M)) and found[-1], 90) or ""
         check("before: the app has an ID", identity, sh(program, "--version")[1].strip()[-40:])
-        if kind != "first":
+        if not first:
             p.set_commands(program)
             time.sleep(5)
         stop_app(p, old_app)
-        if kind == "first":
+        if first:
             p.write_all(old_app)
         p.add_rest(old_app)
         since = int(time.time())
@@ -454,7 +576,7 @@ def main():
         owners = sh("stat", "-f", "%Su", *p.folder(old_app).glob(f"{old_app}*.toml"))[1].split()
         check("before: the settings files are the person's own", set(owners) == {p.user}, owners)
         p.is_set(before)
-        answer = p.call("before", program, identity if kind == "first" else f"127.0.0.1:{DIRECT}", p.password)
+        answer = p.call("before", program, identity if first else f"127.0.0.1:{DIRECT}", p.password)
         check("before: the password opens the Mac, and it asks for the two-factor code", answer.startswith("2fa"), answer)
         if kind != "update":
             stop_app(p, old_app)  # The app's own server, which has no service
@@ -464,7 +586,7 @@ def main():
 
         # The person puts the new app into Applications, starts it and has it
         # install its service
-        if kind != "first":
+        if not first:
             put_app(Path(os.environ["NEW_DMG"]), NEW, p.user if who == "admin" else "root")
         sh("open", "-a", f"/Applications/{NEW}.app")
         time.sleep(25)
@@ -472,7 +594,18 @@ def main():
         person = p.facts(NEW)
         p.said("the person's profile under the new app", person)
         since = int(time.time())
-        install(p, new_program)
+        if first and who == "person":
+            question = p.asked(new_program)
+            p.info("the question for the password", question[:900])
+            check("macOS asks for the password", question)
+            stays = re.search(r"doesn.?t take over the proxy", question, re.I)
+            check(f"the question {'does not say' if kind == 'first-https' else 'says'} that the proxy stays behind", question and bool(stays) != (kind == "first-https"))
+            check("without an answer nothing is installed", not Path(DAEMON).exists() and not p.marked())
+        p.stays(who, "at the install: ")
+        said = install(p, new_program)
+        if who == "person" and kind != "update":
+            stays = re.search(r"doesn.?t take over the proxy", said, re.I)
+            check(f"the install's output {'does not say' if kind == 'first-https' else 'says'} that the proxy stays behind", bool(stays) != (kind == "first-https"), said[-300:])
         installed = int(time.time())
         whole = kind == "update" or who == "admin"
         check(f"the install {'notes no new install' if kind == 'update' else 'notes a new install'}", p.marked() == (kind != "update"))
@@ -487,6 +620,9 @@ def main():
         check(f"the home page {'has no notice' if whole else 'shows the notice'}", bool(said) != whole and text)
         if not whole:
             check("the notice names two-factor authentication", re.search(r"two.?factor authentication", text, re.I))
+            wanted = rf"go through the proxy 127\.0\.0\.1:{PROXY_PORT}" if kind == "first-https" else r"your proxy wasn.?t taken over|that includes the proxy"
+            check(f"the notice says that the proxy {'came over, with its address' if kind == 'first-https' else 'stayed behind too'}", re.search(wanted, text, re.I))
+            check("the notice has neither the proxy's user nor its password", p.proxy_login[1] not in text and f"{p.proxy_login[0]}:" not in text)
         p.quit(NEW)
         now = wait_for(lambda: (found := re.findall(r"^\d{6,}$", sh(new_program, "--get-id")[1], re.M)) and found[-1], 60)
         check("after: the app answers with the same ID", now == identity, f"{identity} / {now}")
@@ -496,7 +632,11 @@ def main():
             answer = p.call("after", new_program, identity, p.password)
             check("after: the password opens the Mac, and it asks for the two-factor code", answer.startswith("2fa"), answer)
             check("after: the two-factor code lets the caller in", answer == "2fa, then in", answer)
+        elif kind == "first-https":
+            p.only_through_proxy(identity, installed)
         else:
+            # 1.5.0's API address, 127.0.0.1, needs no proxy
+            check("after: the Mac can't reach its server", kind == "no-service" or wait_for(lambda: not p.online(identity), 180, 3))
             check("after: the app uses no proxy", not p.through_proxy(installed), p.through_proxy(installed)[-2:])
             listening = sh("nc", "-z", "-w", "3", "127.0.0.1", DIRECT)[0] == 0
             check("after: direct access is off", not listening)
@@ -508,6 +648,12 @@ def main():
         compare("after a restart", before, p.facts(NEW, root=True))
         if whole:
             check("after a restart: the app reaches its server", wait_for(lambda: p.online(identity), 120, 3))
+        elif kind == "first-https":
+            check("after a restart: the app reaches its server", wait_for(lambda: p.online(identity), 120, 3))
+            sh("sudo", "-H", new_program, "--password", "New-" + p.password)
+            time.sleep(5)
+            answer = p.call("old-password", new_program, identity, p.password)
+            check("a call through the proxy reaches the Mac, and the password from before opens nothing", answer == "wrong", answer)
         else:
             # The way to set them again: an administrator, for this Mac. The
             # server under an address that needs no proxy
@@ -518,6 +664,12 @@ def main():
             check("with a server it reaches, the Mac is online", wait_for(lambda: p.online(identity), 120, 3))
             answer = p.call("old-password", new_program, identity, p.password, "127.0.0.1")
             check("the password from before opens nothing", answer == "wrong", answer)
+            for name in ("relay-server", "custom-rendezvous-server"):
+                sh("sudo", "-H", new_program, "--option", name, SERVER_NAME)
+            check("under the name only the proxy knows, the Mac goes offline", kind == "no-service" or wait_for(lambda: not p.online(identity), 180, 3))
+            again = int(time.time())
+            p.set_proxy_again()
+            check("with the proxy set again, the Mac is online through it", wait_for(lambda: p.online(identity), 120, 3) and p.through_proxy(again), p.through_proxy(again)[-1:])
     finally:
         sh("screencapture", "-x", out / "screen.png")
         logs = f"for f in /var/root/Library/Logs/NeoDesk*/*.log /var/root/Library/Logs/NeoDesk*/*/*.log; do echo \"== $f\"; tail -n 300 \"$f\"; done"
@@ -587,6 +739,7 @@ def install(p, program):
     p.check("the app installs its background service", code == 0 and wait_for(running, 90), f"exit {code} {out.strip()[-400:]}")
     p.info("the install said", out.strip()[-400:])
     time.sleep(20)
+    return out
 
 
 if __name__ == "__main__":

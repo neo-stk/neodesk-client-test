@@ -775,7 +775,7 @@ jobs:
 
   # What Desktop on macOS keeps of the profile of the person at the screen:
   # an update of old_desktop (kind update), a first install of the service
-  # (first, no-service; mac_profile.py), and the update by the app's own
+  # (first, first-id, first-https, no-service; mac_profile.py), and the update by the app's own
   # updater from 1.6.1 (updater; mac_release_update.py). The builds are the
   # Mac's own of desktop_run and desktop_run_next.
   mac-profile:
