@@ -96,8 +96,9 @@ def opened_at_start():
         trace.wait(60)
     lines = [line for line in log.read_text(errors="replace").splitlines() if "sk.neode." in line and ".toml" in line]
     log.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    folders = {found[1] for line in lines if (found := re.search(r"(\S*/Library/Preferences/sk\.neode\.[^/]+)/", line))}
-    return up, lines, folders
+    # The trace leaves out the first slash, and /var is a link to /private/var
+    paths = [(line.split()[1], re.sub(r"^/?private/", "/", found[1])) for line in lines if (found := re.search(r"(\S*/Library/Preferences/sk\.neode\..*\.toml)", line))]
+    return up, paths
 
 
 OUT.mkdir(parents=True, exist_ok=True)
@@ -125,13 +126,14 @@ try:
     install(p, PROGRAM)
     info("the build", sh(PROGRAM, "--version")[1].strip()[-40:])
     check("everything stops", service("stop"), running())
-    up, lines, folders = opened_at_start()
+    up, paths = opened_at_start()
     check("the service and the server process start", up, running())
     environment = sh("sudo", "sh", "-c", "ps -Eww -o command= -p $(launchctl print system/sk.neode.neodesk_service | sed -n 's/^[[:space:]]*pid = //p') | tr ' ' '\\n' | grep ^HOME= || echo 'no HOME'")[1]
     info("the daemon's HOME from launchd", environment)
-    info("the settings files the daemon opened", f"{len(lines)} times, in {sorted(folders)}")
-    real = lambda path: str(path).replace("/private/var/", "/var/")  # noqa: E731
-    check("the daemon opens settings only in root's home", folders and {real(f) for f in folders} == {f"{home}/Library/Preferences/{roots.name}"}, sorted(folders))
+    # It also looks whether the app's old name left settings there
+    info("the settings files the daemon looks at", sorted({" ".join(path) for path in paths}))
+    check("all of them are in root's home", paths and all(path.startswith(f"{home}/") for _, path in paths))
+    check("it opens root's settings file", ("open", str(root_file)) in paths, root_file)
     code, out = option("nd-home-running", "yes")
     check("a change to the running service is written to root's file", code == 0 and wait_for(lambda: has(root_file, "nd-home-running"), 20), f"exit {code} {out}")
 
