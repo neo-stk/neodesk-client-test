@@ -65,6 +65,12 @@ def stretches():
         db.close()
 
 
+def idle_alerts(console):
+    listed = console.json("GET", "/api/automation/alerts?limit=20")[1]
+    listed = listed.get("alerts", []) if isinstance(listed, dict) else listed
+    return [a for a in listed if "idle_duration" in a.get("message", "")]
+
+
 def main():
     m.OUT.mkdir(parents=True, exist_ok=True)
     m.WORK.mkdir(parents=True, exist_ok=True)
@@ -76,14 +82,14 @@ def main():
     m.check("the admin signs in", console.sign_in())
     installed = subprocess.run([os.environ["SETUP"], "--silent-install"], timeout=420).returncode
     m.check("the app installs", installed == 0 and APP.exists(), f"exit {installed}")
-    status, made = console.json("POST", "/api/panel/tokens", {"name": "idle", "max_uses": 3})
-    token = made.get("token")
-    token = token.get("token") if isinstance(token, dict) else token
     key = (m.WORK / "id_ed25519.pub").read_text().strip()
-    joined = subprocess.run([str(APP), "--enroll", "--server", "127.0.0.1:21116", "--key", key, "--api", f"{m.BASE}/client-api", "--token", str(token)],
-                            capture_output=True, text=True, timeout=180)
-    said = (joined.stdout + joined.stderr).replace(str(token), "***").replace(key, "<key>")
-    m.record("INFO", "the app joins", f"HTTP {status}, exit {joined.returncode} {said[-300:]}")
+    # By an administrator, so this server may set the app's locked settings
+    joined = subprocess.run([str(APP), "--config", f"host=127.0.0.1:21116,key={key},api={m.BASE}/client-api"], capture_output=True, text=True, timeout=180)
+    m.record("INFO", "the app gets the server", f"exit {joined.returncode} {(joined.stdout + joined.stderr).replace(key, '<key>')[-300:]}")
+    pending = m.wait_for(lambda: console.json("GET", "/api/enrollment/pending")[1], 180, 3)
+    if not m.check("the app asks to join", pending):
+        return
+    m.check("the admin approves it", console.call("POST", f"/api/enrollment/approve/{pending[0]['device_id']}", {})[0] == 200)
     device = m.wait_for(lambda: next((d["id"] for d in console.json("GET", "/api/devices")[1]["devices"] if d.get("online")), None), 180, 3)
     if not m.check("the console lists it online", device):
         return
@@ -103,8 +109,7 @@ def main():
     end = time.monotonic() + 16 * 60
     while time.monotonic() < end and not alert:
         own = idle_seconds()
-        listed = console.json("GET", "/api/automation/alerts?limit=5")[1]
-        alert = next(iter(listed.get("alerts", listed) or []), None)
+        alert = next(iter(idle_alerts(console)), None)
         time.sleep(3)
     if not m.check("the rule raises an alert", alert, f"Windows says {own:.0f} s"):
         return
@@ -114,8 +119,7 @@ def main():
     m.check("the rule holds", stretches() == 1, stretches())
     move_mouse()
     m.check("an input ends it", m.wait_for(lambda: stretches() == 0, 240, 5), stretches())
-    listed = console.json("GET", "/api/automation/alerts?limit=5")[1]
-    m.check("there was one alert", len(listed.get("alerts", listed)) == 1, len(listed.get("alerts", listed)))
+    m.check("there was one alert", len(idle_alerts(console)) == 1, len(idle_alerts(console)))
 
 
 if __name__ == "__main__":
