@@ -23,9 +23,11 @@ import os
 import platform
 import re
 import shutil
+import ssl
 import subprocess
 import sys
 import time
+import urllib.request
 from pathlib import Path
 
 import console_e2e as e
@@ -90,9 +92,14 @@ def join(c):
     e.check("the console shows a line for this address", f"{BASE}/join/" in line)
 
     # The served script and its key are only compared here; neither is written
-    # to a log or an uploaded file.
-    status, _, raw = e.fetch(f"{BASE}/join/{invite['code']}/install.sh{QUERY}")
-    script = raw.decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray)) else str(raw)
+    # to a log or an uploaded file. Over https the request trusts the same
+    # certificate as the Mac does.
+    ctx = ssl.create_default_context(cafile=str(TLS / "ca.pem")) if HTTPS else None
+    try:
+        with urllib.request.urlopen(f"{BASE}/join/{invite['code']}/install.sh{QUERY}", timeout=60, context=ctx) as resp:
+            status, script = resp.status, resp.read().decode("utf-8", "replace")
+    except Exception:
+        status, script = 0, ""
     e.check("the console serves the install script", status == 200)
     key = next((m.group(1).strip().strip("'\"") for m in re.finditer(r"(?m)^\s*KEY=(.*)$", script)), None)
     passes_key = any(re.search(r"\$\{?KEY\b", ln) for ln in script.splitlines() if re.search(r"(^|\s)--?[a-z]", ln))
