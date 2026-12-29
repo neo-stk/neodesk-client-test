@@ -22,7 +22,7 @@ on:
         description: "mac-release-update: what to update from instead of the newest published release: a release (desktop-v1.6.1), or a run of the Desktop release workflow whose service runs from a copy (kinds trial and lost; the same run as desktop_run_next: that build, repacked as the next version)"
         default: ""
       mac_matrix:
-        description: "mac-release-update, mac-profile: the Macs and kinds to run, as a JSON list; mac-profile also takes who, person or admin"
+        description: "mac-release-update, mac-profile: the Macs and kinds to run, as a JSON list; mac-profile also takes who, person or admin; mac-join takes os and scheme, http or https, and runs its own list unless this one names a scheme"
         default: '[{"os":"macos-15-intel","kind":"silent"},{"os":"macos-15-intel","kind":"password"},{"os":"xcode-27","kind":"silent"},{"os":"xcode-27","kind":"password"}]'
       source_repo:
         description: "Repository of the runs and of the old releases"
@@ -37,7 +37,7 @@ on:
         description: "NeoDesk server release the apps join"
         default: v3.6.0
       jobs:
-        description: "Jobs to run: macos windows linux tests updater mac-release-update mac-profile mac-cli-home mac-first-line installer lock lock-mac mac-sockets portable-win display-record pair; mac-signed-out: terminal and files on a managed Mac while nobody is signed in, on the Macs console_matrix names (see the job); password-kept: the permanent password still opens a session after an update from old_desktop to desktop_run, on Windows; mesh: an unmodified MeshCentral agent on Windows with the server of console_server_ref; updater-release: updater, starting from the released old_desktop"
+        description: "Jobs to run: macos windows linux tests updater mac-release-update mac-profile mac-cli-home mac-first-line mac-join installer lock lock-mac mac-sockets portable-win display-record pair; mac-signed-out: terminal and files on a managed Mac while nobody is signed in, on the Macs console_matrix names (see the job); password-kept: the permanent password still opens a session after an update from old_desktop to desktop_run, on Windows; mesh: an unmodified MeshCentral agent on Windows with the server of console_server_ref; updater-release: updater, starting from the released old_desktop"
         default: "macos windows linux tests"
       firewall_headless_run:
         description: "installer: Headless artifact run for the firewall cases. When set, exercise firewall rules for all three apps using the supplied installer builds."
@@ -52,7 +52,7 @@ on:
         description: "console: the NeoDesk server release under test (dev is built from main: its release is a draft, which this repository can't read)"
         default: dev
       console_server_ref:
-        description: "console: build the server under test from this branch, tag or commit of neodeskapp/neodesk instead of console_server (empty: the release, or main for dev)"
+        description: "console: build the server under test from this branch, tag or commit of neodeskapp/neodesk instead of console_server (empty: the release, or main for dev). mac-join: the same (empty: v4.3.5)"
         default: ""
       companion_run_next:
         description: "console, update parts: a run of the Companion release workflow with a higher version than companion_run, the update the server offers"
@@ -111,13 +111,13 @@ env:
 
 jobs:
   server-darwin:
-    if: contains(inputs.jobs, 'macos') || contains(inputs.jobs, 'mac-profile')
+    if: contains(inputs.jobs, 'macos') || contains(inputs.jobs, 'mac-profile') || contains(inputs.jobs, 'mac-join')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
         with:
           repository: neodeskapp/neodesk
-          ref: ${{ inputs.server_ref }}
+          ref: ${{ contains(inputs.jobs, 'mac-join') && (inputs.console_server_ref || 'v4.3.5') || inputs.server_ref }}
           path: server
       - uses: actions/setup-go@v5
         with:
@@ -845,6 +845,54 @@ jobs:
         if: always()
         with:
           name: mac-profile-${{ matrix.kind }}-${{ matrix.who }}-${{ matrix.os }}
+          path: out
+
+  # The console's "Add a computer" line on a Mac, run as the server of
+  # console_server_ref hands it out, with the published apps (mac_join.py),
+  # over http and https. One Mac at a time. Not together with macos and
+  # mac-profile, which take the server of server_ref.
+  mac-join:
+    needs: server-darwin
+    if: contains(inputs.jobs, 'mac-join')
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include: ${{ fromJSON(contains(inputs.mac_matrix, '"scheme"') && inputs.mac_matrix || '[{"os":"macos-15-intel","scheme":"http"},{"os":"macos-15-intel","scheme":"https"},{"os":"macos-15","scheme":"http"},{"os":"macos-15","scheme":"https"}]') }}
+    name: mac-join ${{ matrix.app || 'companion' }} ${{ matrix.scheme }} ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: .github/test
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          name: neodesk-server-darwin
+          path: server
+      - name: The console's line
+        env:
+          SCHEME: ${{ matrix.scheme }}
+          APP: ${{ matrix.app || 'companion' }}
+          OUT: ${{ github.workspace }}/out
+          RELEASES: ${{ github.workspace }}/releases
+          E2E_PART: mac-join
+          E2E_REPO: ${{ inputs.source_repo }}
+          E2E_GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          go=arm64
+          if [ "$(uname -m)" = x86_64 ]; then go=amd64; fi
+          export SERVER_NEW="$PWD/server/neodesk-server-darwin-$go"
+          chmod +x "$SERVER_NEW"
+          python3 -m pip install --quiet cryptography
+          python3 .github/test/mac_join.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac-join-${{ matrix.app || 'companion' }}-${{ matrix.scheme }}-${{ matrix.os }}
           path: out
 
   # Where a settings command writes on a Mac while nothing of the app runs
