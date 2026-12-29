@@ -1,0 +1,157 @@
+"""A setup file with an invite makes the computer the server's managed
+Companion, and what the server may do without the person waits for an
+administrator (neodesk-client#570, jobs=companion-invite). The person has no
+administrator rights; a separate administrator approves Windows' prompts on
+the secure desktop. The console is on https with a certificate the computer
+trusts.
+
+Env: SERVER, SETUP (the Companion's setup of the build), OUT, WORK."""
+import json, os, shutil, subprocess, sys, time, uuid
+from pathlib import Path
+
+import mesh_agent as m
+import win_idle
+
+HERE = Path(__file__).resolve().parent
+NAME, PERSON, ADMIN = "desk.e2e.test", "ndperson", "ndadmin"
+APP = Path(os.environ["ProgramFiles"]) / "NeoDesk Companion"
+FILES = Path(r"C:\nd-invite")
+SECRETS = {"ND_PERSON_PW": "Nd-" + uuid.uuid4().hex[:16] + "!a1", "ND_ADMIN_PW": "Nd-" + uuid.uuid4().hex[:16] + "!b2"}
+ps, check, wait_for = win_idle.ps, m.check, m.wait_for
+
+
+def info(name, detail=""): m.record("INFO", name, detail)
+
+
+def shot(name):
+    ps("Add-Type -AssemblyName System.Windows.Forms, System.Drawing; $b = [System.Windows.Forms.SystemInformation]::VirtualScreen; "
+       "$bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height; $g = [System.Drawing.Graphics]::FromImage($bmp); "
+       f"$g.CopyFromScreen($b.Left, $b.Top, 0, 0, $bmp.Size); $bmp.Save('{m.OUT / (name + '.png')}')")
+
+
+def windows():
+    return ps("Get-Process | Where-Object { $_.MainWindowTitle -and $_.ProcessName -like 'neodesk*' } | ForEach-Object { \"$($_.ProcessName):$($_.MainWindowTitle)\" }").splitlines()
+
+
+def processes():
+    return ps("Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'neodesk*' -and $_.Name -notlike 'neodesk-server*' } | ForEach-Object { \"$($_.ProcessId)/s$($_.SessionId) $($_.CommandLine)\" }").splitlines()
+
+
+def ui(action, title, name=""):
+    done = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(HERE / "ui.ps1"), "-Action", action, "-Title", title] + (["-Name", name] if name else []), capture_output=True, timeout=90)
+    return done.returncode, (done.stdout + done.stderr).decode("utf-8", "replace")
+
+
+def texts(title):
+    found = []
+    for line in ui("dump", title)[1].splitlines()[1:]:
+        part = line.split("\t")
+        if len(part) >= 2 and part[1].strip() and part[1].strip() not in found: found.append(part[1].strip())
+    return found
+
+
+def shows(title, *words):
+    return wait_for(lambda: next((t for t in [texts(title)] if all(any(w.lower() in x.lower() for x in t) for w in words)), None), 60, 2)
+
+
+def cli(*args):
+    done = subprocess.run([str(APP / "neodesk.exe"), *args], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+    lines = [x.strip() for x in done.stdout.splitlines() if x.strip()]
+    return lines[-1] if lines else ""
+
+
+def as_person(script):
+    out = m.WORK / f"person-{uuid.uuid4().hex}.txt"
+    with out.open("wb") as log:
+        subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference = 'Stop'; $pw = ConvertTo-SecureString $env:ND_PERSON_PW -AsPlainText -Force; "
+                        f"$cred = New-Object System.Management.Automation.PSCredential(\"$env:COMPUTERNAME\\{PERSON}\", $pw); " + script], stdout=log, stderr=subprocess.STDOUT, timeout=120)
+    return out.read_text(encoding="utf-8", errors="replace").strip()
+
+
+def approve(what):
+    up = wait_for(lambda: ps("(Get-Process consent -ErrorAction SilentlyContinue).Id"), 40)
+    if not check(f"{what}: Windows asks for an administrator", up): return False
+    time.sleep(4)
+    done = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", str(HERE / "windows-uac-approve.ps1"), "-User", ADMIN], capture_output=True, text=True, timeout=180)
+    out = done.stdout + done.stderr
+    for secret in SECRETS.values(): out = out.replace(secret, "<password>")
+    return check(f"{what}: the administrator approves", done.returncode == 0, out.strip()[-500:])
+
+
+def task(console, device, marker):
+    """A fleet task that writes who it runs as; the run, once it ended"""
+    status, answer = console.json("POST", "/api/panel/fleet/tasks", {"name": f"E2E {marker.stem}", "type": "script", "script": f"whoami | Out-File -Encoding ascii '{marker}'", "targets": device,
+                                                                   "schedule_type": "immediate", "timeout_seconds": 120, "retries": 0})
+    made = answer.get("task") or answer
+    return status, made.get("id") or made.get("task_id"), answer
+
+
+def runs(console, number): return (console.json("GET", f"/api/panel/fleet/tasks/{number}/output")[1] or {}).get("runs") if number else None
+
+
+def main():
+    m.OUT.mkdir(parents=True, exist_ok=True); m.WORK.mkdir(parents=True, exist_ok=True); FILES.mkdir(exist_ok=True)
+    m.certificate = win_idle.certificate; os.environ.update(SECRETS, PUBLIC_SERVER_ID="127.0.0.1", RUSTDESK_API_TLS="auto", PANEL_PUBLIC_HOST=NAME)
+    if not m.start_server(): return
+    console = m.Console(); check("the admin signs in", console.sign_in())
+    ps(f"Set-Service seclogon -StartupType Manual; Start-Service seclogon; foreach ($a in @('{PERSON}','Users','ND_PERSON_PW'), @('{ADMIN}','Administrators','ND_ADMIN_PW')) {{ "
+       "New-LocalUser -Name $a[0] -Password (ConvertTo-SecureString ([Environment]::GetEnvironmentVariable($a[2])) -AsPlainText -Force) -PasswordNeverExpires | Out-Null; Add-LocalGroupMember -Group $a[1] -Member $a[0] }")
+    groups = ps("(Get-LocalGroupMember Administrators).Name; '| UAC ' + (Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System').EnableLUA")
+    check("the person has no administrator rights, and UAC is on", ADMIN in groups and PERSON not in groups and "UAC 1" in groups, groups)
+
+    status, invite = console.json("POST", "/api/onboard/invites", {"name": "Reception", "lifetime_hours": 24, "uses": 1})
+    code = invite.get("code") or (invite.get("invite") or {}).get("code")
+    if not check("the console makes an invite", code, f"HTTP {status}"): return
+    setup = FILES / f"NeoDesk-Setup-{NAME}_5443-{code}.exe"; shutil.copy(os.environ["SETUP"], setup)
+    ps(f"icacls C:\\nd-invite /grant '{PERSON}:(OI)(CI)RX' /T")
+    as_person(f"Start-Process -Credential $cred -LoadUserProfile -FilePath '{setup}' -WorkingDirectory C:\\nd-invite")
+    title = wait_for(lambda: next((w.split(":", 1)[1] for w in windows()), None), 90, 2)
+    if not check("the setup file opens its window", title, processes()): return
+    time.sleep(6); page = shows(title, NAME, "administrator") or texts(title); shot("1-before-the-install")
+    check("the page before the install names the server", any(NAME in t for t in page), page)
+    check("and says what needs an administrator's yes", any("administrator" in t.lower() and "password" in t.lower() for t in page), page)
+    check("nothing is installed yet", not APP.exists())
+    code_, out = ui("click", title, "Install"); info("click on Install", out.strip()[-200:])
+    if not approve("the install"): return shot("install-prompt")
+    if not check("the Companion is installed with its service", wait_for(lambda: ps("(Get-Service 'NeoDesk Companion' -ErrorAction SilentlyContinue).Status") == "Running", 240, 3), processes()): return shot("no-service")
+    device = wait_for(lambda: next((d for d in console.json("GET", "/api/devices")[1]["devices"] if d.get("online")), None), 180, 3)
+    shot("2-after-the-install"); info("windows", windows()); info("processes", processes())
+    if not check("the computer joins the server by itself and is online", device, console.json("GET", "/api/devices")[1]): return
+    number = device["id"]; check("with the computer's own ID", cli("--get-id") == number, f"{cli('--get-id')} {number}"); info("version", cli("--version"))
+    text = (APP / "neodesk-install.txt").read_text(encoding="utf-8", errors="replace")
+    check("the install wrote that it is the managed Companion of an invite", "companion=Y" in text and "invited=" in text, text)
+    detail = json.dumps(console.json("GET", f"/api/onboard/invites/{(invite.get('invite') or invite).get('id')}")[1]); check("the invite names this computer", number in detail, detail[:300])
+
+    allowed = lambda: cli("--option", "nd-allowed-server")
+    key = (m.WORK / "id_ed25519.pub").read_text().strip()
+    check("the server isn't allowed yet", allowed() != key, allowed().replace(key, "<the server's key>"))
+    title = "NeoDesk Companion"; home = shows(title, "only after an administrator") or texts(title); shot("3-waits")
+    check("the window says what waits, with Allow", any("only after an administrator" in t for t in home) and "Allow" in home, home)
+    early = FILES / "early.txt"; status, waiting, answer = task(console, number, early); info("a task before the yes", f"HTTP {status} {json.dumps(answer)[:300]}")
+    time.sleep(75); check("a task before the yes doesn't run", not early.exists(), early.read_text() if early.exists() else ""); info("the server says about it", json.dumps(runs(console, waiting))[:500])
+
+    code_, out = ui("click", title, "Allow"); info("click on Allow", out.strip()[-200:])
+    if not approve("Allow"): return shot("allow-prompt")
+    box = wait_for(lambda: next((w.split(":", 1)[1] for w in windows() if w.split(":", 1)[1] != title or any("Yes" == t.replace("&", "") for t in texts(w.split(":", 1)[1]))), None), 40, 2)
+    asked = texts(box) if box else []; shot("4-the-question"); info("the question", f"{box!r} {asked}")
+    check("the question names the server and its key", any(NAME in t for t in asked) and any(key in t for t in asked), [t.replace(key, "<the server's key>") for t in asked])
+    check("still not allowed before the yes", allowed() != key)
+    code_, out = ui("click", box or title, "Yes"); info("click on Yes", out.strip()[-200:])
+    check("after the yes the server is allowed", wait_for(lambda: allowed() == key, 30), allowed().replace(key, "<the server's key>"))
+    time.sleep(5); home = texts(title); shot("5-allowed"); check("the window no longer says that it waits", not any("only after an administrator" in t for t in home), home)
+    late = FILES / "late.txt"; status, number_, answer = task(console, number, late)
+    check("a task after the yes runs as the service", wait_for(lambda: late.exists() and "system" in late.read_text(errors="replace").lower(), 180, 3), f"HTTP {status} {json.dumps(runs(console, number_))[:400]} {late.read_text() if late.exists() else ''}")
+
+    ps("Restart-Service 'NeoDesk Companion'"); time.sleep(20)
+    check("after a restart of the service it is still allowed and online", allowed() == key and wait_for(lambda: next((d for d in console.json("GET", "/api/devices")[1]["devices"] if d.get("online")), None), 120, 3))
+
+
+if __name__ == "__main__":
+    try: main()
+    except Exception as err:
+        import traceback
+        m.check("the test ran to its end", False, traceback.format_exc()[-1500:])
+    finally:
+        log = m.WORK / "server.log"
+        if log.exists(): (m.OUT / "server.log").write_text("\n".join(x for x in log.read_text(encoding="utf-8", errors="replace").replace(m.PASSWORD, "***").splitlines() if "token" not in x.lower())[-60000:], encoding="utf-8")
+    sys.stdout.flush(); os._exit(1 if m.failed else 0)
