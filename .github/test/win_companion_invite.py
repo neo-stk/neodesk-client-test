@@ -115,9 +115,13 @@ def main():
     code_, out = ui("click", title, "Install"); info("click on Install", out.strip()[-200:])
     if not approve("the install"): return shot("install-prompt")
     if not check("the Companion is installed with its service", wait_for(lambda: ps("(Get-Service 'NeoDesk Companion' -ErrorAction SilentlyContinue).Status") == "Running", 240, 3), processes()): return shot("no-service")
+    asks = shows("NeoDesk Companion", NAME, "Join") or texts("NeoDesk Companion"); shot("2-join")
+    check("the installed Companion opens with the invite and asks to join that server", any(f"Join {NAME}" in t for t in asks), asks)
+    check("nothing has joined before the person's yes", not console.json("GET", "/api/devices")[1]["devices"])
+    code_, out = ui("click", "NeoDesk Companion", "Join"); info("click on Join", out.strip()[-200:])
     device = wait_for(lambda: next((d for d in console.json("GET", "/api/devices")[1]["devices"] if d.get("online")), None), 180, 3)
-    shot("2-after-the-install"); info("windows", windows()); info("processes", processes())
-    if not check("the computer joins the server by itself and is online", device, console.json("GET", "/api/devices")[1]): return
+    shot("2b-after-the-join"); info("windows", windows()); info("processes", processes())
+    if not check("the computer joins the server and is online", device, console.json("GET", "/api/devices")[1]): return
     number = device["id"]; check("with the computer's own ID", cli("--get-id") == number, f"{cli('--get-id')} {number}"); info("version", cli("--version"))
     text = (APP / "neodesk-install.txt").read_text(encoding="utf-8", errors="replace")
     check("the install wrote that it is the managed Companion of an invite", "companion=Y" in text and "invited=" in text, text)

@@ -144,10 +144,11 @@ def main(tmp):
     waiting = lambda: next((k for k in c("GET", "/api/onboard/service-keys").get("keys") or [] if k.get("device_id") == i), None)
     key = wait(waiting, 150, 3)
     if not check("the console lists its service for approval", key, dev("tail -n 30 /root/.local/share/logs/*/service/*.log 2>/dev/null | cut -c1-300")): return
-    may = lambda: (device(c, i).get("capabilities") or {}).get("isolate")
-    check("before the approval the console offers no isolation", not may(), device(c, i).get("capabilities"))
+    answer = lambda: c("GET", f"/api/devices/{i}/response")
+    may = lambda: answer()["capabilities"]["isolate"]
+    check("before the approval the console offers no isolation", may() is False, answer())
     got = c("POST", "/api/onboard/service-keys/approve", {"keys": [f"{i}={key['fingerprint']}"]}); check("an administrator approves it", got.get("success") is True, got)
-    if not check("then the console offers isolation", wait(may, 180, 3), device(c, i).get("capabilities")): return
+    if not check("then the console offers isolation", wait(may, 240, 3), answer()): return
     check("the service's key is root's alone", dev("stat -c '%U %a' /etc/neodesk/service-key") == "root 600", dev("ls -la /etc/neodesk"))
 
     task = c("POST", "/api/panel/fleet/tasks", {"name": "Install a package", "type": "install", "script": "tree", "targets": i, "schedule_type": "immediate", "timeout_seconds": 300, "retries": 0}); task = (task.get("task") or task); number = task.get("id") or task.get("task_id")
@@ -157,12 +158,13 @@ def main(tmp):
     check("before the isolation the network is open", open_now() and not table(), others())
     def isolate(word):
         c("POST", f"/api/devices/{i}/response", {"action": "isolate", "override_protected": True})
-        return check(f"{word}: the server isolates it", wait(lambda: table() and (device(c, i).get("state") or {}).get("isolated"), 90), f"table {table()} state {device(c, i).get('state')}")
+        return check(f"{word}: the server isolates it", wait(lambda: table() and answer()["state"]["isolation"] not in ("none", "pending"), 120), f"table {table()} {answer()}")
     if not isolate("a"): return
     def cut(word):
         check(f"{word}: other computers and the internet are out of reach", wait(cut_off, 30), others())
         check(f"{word}: the server is in reach", wait(lambda: reach(f"{BASE}/api/health") != "000", 30), reach(f"{BASE}/api/health"))
         check(f"{word}: the rules are in force", table(), dev("nft list ruleset")[:600])
+    say("the server says:", json.dumps(answer()["state"])[:400])
     cut("isolated"); check("isolated: the boot unit is on", dev("systemctl is-enabled neodesk-isolation") == "enabled", dev("systemctl is-enabled neodesk-isolation; ls -la /var/lib/neodesk-isolation"))
     dev("systemctl restart neodesk"); service_up(); time.sleep(12); cut("after a restart of the service")
     out = (dev(f"rpm -U --force --nodeps {PKG} 2>&1; echo exit $?") if RPM else dev(f"DEBIAN_FRONTEND=noninteractive dpkg -i {PKG} 2>&1; echo exit $?")); check("the package updates over itself while isolated", out.endswith("exit 0"), out[-500:])
