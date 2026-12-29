@@ -2014,8 +2014,9 @@ jobs:
       - name: Keep the published releases out of reach
         shell: bash
         run: bash .github/test/published-releases.sh block
+      # Not from PowerShell 7: its module path breaks Windows PowerShell's
       - name: A setup file with an invite
-        shell: pwsh
+        shell: bash
         env:
           SERVER: ${{ github.workspace }}\server\neodesk-server-windows-amd64.exe
           SETUP: ${{ github.workspace }}\setup.exe

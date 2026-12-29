@@ -94,19 +94,19 @@ def main():
     m.certificate = win_idle.certificate; os.environ.update(SECRETS, PUBLIC_SERVER_ID="127.0.0.1", RUSTDESK_API_TLS="auto", PANEL_PUBLIC_HOST=NAME)
     if not m.start_server(): return
     console = m.Console(); check("the admin signs in", console.sign_in())
-    ps(f"Set-Service seclogon -StartupType Manual; Start-Service seclogon; foreach ($a in @('{PERSON}','Users','ND_PERSON_PW'), @('{ADMIN}','Administrators','ND_ADMIN_PW')) {{ "
+    made = ps(f"Set-Service seclogon -StartupType Manual; Start-Service seclogon; foreach ($a in @('{PERSON}','Users','ND_PERSON_PW'), @('{ADMIN}','Administrators','ND_ADMIN_PW')) {{ "
        "New-LocalUser -Name $a[0] -Password (ConvertTo-SecureString ([Environment]::GetEnvironmentVariable($a[2])) -AsPlainText -Force) -PasswordNeverExpires | Out-Null; Add-LocalGroupMember -Group $a[1] -Member $a[0] }")
     groups = ps("(Get-LocalGroupMember Administrators).Name; '| UAC ' + (Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System').EnableLUA")
-    check("the person has no administrator rights, and UAC is on", ADMIN in groups and PERSON not in groups and "UAC 1" in groups, groups)
+    if not check("the person has no administrator rights, and UAC is on", ADMIN in groups and PERSON not in groups and "UAC 1" in groups, f"{groups} {made[-600:]}"): return
 
     status, invite = console.json("POST", "/api/onboard/invites", {"name": "Reception", "lifetime_hours": 24, "uses": 1})
     code = invite.get("code") or (invite.get("invite") or {}).get("code")
     if not check("the console makes an invite", code, f"HTTP {status}"): return
     setup = FILES / f"NeoDesk-Setup-{NAME}_5443-{code}.exe"; shutil.copy(os.environ["SETUP"], setup)
     ps(f"icacls C:\\nd-invite /grant '{PERSON}:(OI)(CI)RX' /T")
-    as_person(f"Start-Process -Credential $cred -LoadUserProfile -FilePath '{setup}' -WorkingDirectory C:\\nd-invite")
+    said = as_person(f"Start-Process -Credential $cred -LoadUserProfile -FilePath '{setup}' -WorkingDirectory C:\\nd-invite")
     title = wait_for(lambda: next((w.split(":", 1)[1] for w in windows()), None), 90, 2)
-    if not check("the setup file opens its window", title, processes()): return
+    if not check("the setup file opens its window", title, f"{said} {processes()}"): return
     time.sleep(6); page = shows(title, NAME, "administrator") or texts(title); shot("1-before-the-install")
     check("the page before the install names the server", any(NAME in t for t in page), page)
     check("and says what needs an administrator's yes", any("administrator" in t.lower() and "password" in t.lower() for t in page), page)
