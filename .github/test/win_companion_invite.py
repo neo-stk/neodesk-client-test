@@ -96,9 +96,10 @@ def approve(what):
 
 def task(console, device, marker):
     """A fleet task that writes who it runs as; the run, once it ended"""
-    status, answer = console.json("POST", "/api/panel/fleet/tasks", {"name": f"E2E {marker.stem}", "type": "script", "script": f"whoami | Out-File -Encoding ascii '{marker}'", "targets": device,
+    status, text = console.call("POST", "/api/panel/fleet/tasks", {"name": f"E2E {marker.stem}", "type": "script", "script": f"whoami | Out-File -Encoding ascii '{marker}'", "targets": device,
                                                                    "schedule_type": "immediate", "timeout_seconds": 120, "retries": 0})
-    made = answer.get("task") or answer
+    answer = json.loads(text or b"{}"); made = answer.get("task") or answer
+    if status not in (200, 201): info("the server refuses a task", f"HTTP {status} {text[:300]}")
     return status, made.get("id") or made.get("task_id"), answer
 
 
@@ -170,7 +171,10 @@ def main():
     box("Yes")
     check("after the yes the server is allowed", wait_for(lambda: allowed() == key, 30), allowed().replace(key, "<the server's key>"))
     time.sleep(5); home = texts(title); shot("5-allowed"); check("the window no longer says that it waits", home and not any("only after an administrator" in t for t in home), home)
-    late = FILES / "late.txt"; status, number_, answer = task(console, number, late)
+    # The server learns of the yes with the app's next report, up to a minute later
+    late = FILES / "late.txt"; since = time.monotonic(); made = lambda: (lambda x: x if x[0] in (200, 201) else info("the server doesn't take a task yet", f"HTTP {x[0]} after {time.monotonic() - since:.0f} s"))(task(console, number, late))
+    took = wait_for(made, 180, 10); check("the server takes tasks for it within three minutes of the yes", took, f"{time.monotonic() - since:.0f} s"); info("the server took a task after", f"{time.monotonic() - since:.0f} s")
+    status, number_, answer = took or (0, None, None)
     check("a task after the yes runs as the service", wait_for(lambda: late.exists() and "system" in late.read_text(errors="replace").lower(), 180, 3), f"HTTP {status} {json.dumps(runs(console, number_))[:400]} {late.read_text() if late.exists() else ''}")
 
     ps("Restart-Service 'NeoDesk Companion'"); time.sleep(20)
