@@ -355,16 +355,17 @@ def main():
     server.terminate()
 
 
-try:
-    main()
-except Exception as e:
-    check("the test runs through", False, repr(e))
-finally:
-    log = WORK / "server.log"
-    if log.exists():
-        lines = [line for line in log.read_text(encoding="utf-8", errors="replace").replace(PASSWORD, "***").splitlines() if "[mesh" in line or "event:mesh" in line or "ERR" in line]
-        (OUT / "server-mesh.txt").write_text("\n".join(lines[-300:]), encoding="utf-8")
-    for log in (Path(r"C:\Program Files\Mesh Agent\MeshAgent.log"), WORK / "meshagent.log"):
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as e:
+        check("the test runs through", False, repr(e))
+    finally:
+        log = WORK / "server.log"
         if log.exists():
-            (OUT / ("agent-" + log.name)).write_bytes(log.read_bytes())
-sys.exit(1 if failed else 0)
+            lines = [line for line in log.read_text(encoding="utf-8", errors="replace").replace(PASSWORD, "***").splitlines() if "[mesh" in line or "event:mesh" in line or "ERR" in line]
+            (OUT / "server-mesh.txt").write_text("\n".join(lines[-300:]), encoding="utf-8")
+        for log in (Path(r"C:\Program Files\Mesh Agent\MeshAgent.log"), WORK / "meshagent.log"):
+            if log.exists():
+                (OUT / ("agent-" + log.name)).write_bytes(log.read_bytes())
+    sys.exit(1 if failed else 0)
