@@ -64,6 +64,12 @@ class Console:
 
     def __call__(self, method, path, body=None):
         headers = {"Accept": "application/json", "Content-Type": "application/json"} | ({"X-CSRF-Token": self.csrf} if self.csrf else {})
+        if LOCAL:  # from the server's side: an isolated computer doesn't reach the console's port
+            args = [x for k, v in headers.items() for x in ("-H", f"{k}: {v}")] + (["-d", "@-"] if body is not None else [])
+            out = sh("docker", "exec", "-i", SRV, "curl", "-sk", "-m", "30", "-b", "/tmp/jar", "-c", "/tmp/jar", "-w", "\n%{http_code}", "-X", method, *args, "https://127.0.0.1:5443" + path, data=None if body is None else json.dumps(body).encode())
+            text, code = out.rsplit("\n", 1) if "\n" in out else ("", out)
+            if not code.startswith("2"): raise RuntimeError(f"{method} {path}: {code} {text[:400]}")
+            return json.loads(text or "{}")
         try: answer = self.open(urllib.request.Request(self.base + path, None if body is None else json.dumps(body).encode(), headers, method=method), timeout=30)
         except urllib.error.HTTPError as err: raise RuntimeError(f"{method} {path}: {err.code} {err.read()[:400]}") from None
         return json.loads(answer.read() or b"{}")
@@ -164,7 +170,7 @@ def main(tmp):
     if not isolate("a"): return
     def cut(word):
         check(f"{word}: other computers and the internet are out of reach", wait(cut_off, 30), others())
-        check(f"{word}: the server is in reach", wait(lambda: reach(f"{BASE}/api/health") != "000", 30), reach(f"{BASE}/api/health"))
+        check(f"{word}: the server is in reach for the app", wait(lambda: reach("http://desk.test:21121/api/health") == "200", 30), reach("http://desk.test:21121/api/health"))
         check(f"{word}: the rules are in force", table(), dev("nft list ruleset")[:600])
     say("the server says:", json.dumps(answer()["state"])[:400])
     cut("isolated"); check("isolated: the boot unit is on", dev("systemctl is-enabled neodesk-isolation") == "enabled", dev("systemctl is-enabled neodesk-isolation; ls -la /var/lib/neodesk-isolation"))
