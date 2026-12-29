@@ -31,6 +31,13 @@ main (test repo only). One part per job:
     win-connect    the Companion's program .exe started without installing:
                    setup with an invite, the home under the note that it
                    isn't installed, then Install, which keeps its ID
+    win-terminal   a terminal to NeoDesk Headless from the console in a
+                   browser, with an administrator and with a standard user
+                   as the shell account, somebody signed in or nobody, and
+                   who gets none (win_terminal.py, neo-stk/neodesk#1513).
+                   E2E_MODE build is the Headless of desktop_run, released
+                   the one of old_desktop desktop-v1.7.2, to show that the
+                   checks can fail
     linux-desktop  NeoDesk Desktop of desktop_run as it runs for a person
                    on Linux: a signed-in desktop session (linux-desktop.sh),
                    the service's own --server in it, its heartbeats, the
@@ -5194,6 +5201,9 @@ def api_tls():
     ca_file = API_TLS_DIR / "ca.pem"
     if MAC:
         code, out = run(["sudo", "security", "add-trusted-cert", "-d", "-r", "trustRoot", "-k", "/Library/Keychains/System.keychain", str(ca_file)], 60)
+    elif WINDOWS:
+        out = ps(f"(Import-Certificate -FilePath '{ca_file}' -CertStoreLocation Cert:\\LocalMachine\\Root).Subject")
+        code = 0 if "NeoDesk e2e API test CA" in out else 1
     else:
         code, out = sh(f"sudo cp '{ca_file}' /usr/local/share/ca-certificates/neodesk-e2e-api.crt && sudo update-ca-certificates", 120)
     check("the system trusts the API port's test CA", code == 0, out.strip()[-200:])
@@ -8682,6 +8692,16 @@ def main():
             keep_app_logs()
             info("processes at the end", processes())
             server.stop()
+        return summary()
+    if PART == "win-terminal":
+        import win_terminal
+        server = Server(new_binary, "new", {"KEYS_PATH": str(SRV), **api_tls(), **console_tls()})
+        server.start()
+        try:
+            win_terminal.main_part(sys.modules[__name__], sign_in("new"))
+        finally:
+            server.stop()
+            win_terminal.publish(sys.modules[__name__])
         return summary()
     if PART == "mac-session":
         import mac_session

@@ -290,7 +290,8 @@ def terminal(e, device_id, password, label, opens):
     time.sleep(5)
 
 
-def headless(e, c):
+def install_headless(e):
+    """NeoDesk Headless from its zip with install.ps1. Its folder."""
     work = e.WORK / "headless-win"
     archive = next(iter(sorted(Path(os.environ["RUN_HEADLESS"]).glob("*.zip"))), None)
     if not e.check("r: the Headless build's zip is there", bool(archive), os.environ["RUN_HEADLESS"]):
@@ -299,7 +300,23 @@ def headless(e, c):
     script = next(iter(sorted(work.rglob("install.ps1"))), None)
     code, out = e.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script)], 300)
     e.check("r: NeoDesk Headless is installed with its service", e.service("NeoDesk Headless") == "Running", f"exit {code} {out.strip()[-200:]}")
-    folder = e.HEADLESS_WIN
+    return e.HEADLESS_WIN
+
+
+def disallow(e, folder):
+    """As if a person had set the server: the service's own settings say so."""
+    for file in Path(r"C:\ProgramData\NeoDesk Headless\config").glob("*2.toml"):
+        e.ps("Stop-Service -Name 'NeoDesk Headless' -Force", 90)
+        time.sleep(3)
+        text = file.read_text(encoding="utf-8")
+        file.write_text(re.sub(rf"(?m)^{OPTION} = .*$", f"{OPTION} = 'none'", text), encoding="utf-8")
+        e.ps("Start-Service -Name 'NeoDesk Headless'", 90)
+
+
+def headless(e, c):
+    folder = install_headless(e)
+    if not folder:
+        return
     e.check("r: no server is allowed after the install", bool(e.wait_for(lambda: allowed(e, folder) == "none", 60, 3)), allowed(e, folder))
     # With an invite: --enroll writes the install-time file, whose server is
     # fixed and always allowed
@@ -316,13 +333,7 @@ def headless(e, c):
     password = f"Nd-e2e-{uuid.uuid4().hex[:10]}"
     e.cli(folder, "--password", password)
     terminal(e, device_id, password, "rights-terminal-allowed", True)
-    # As if a person had set it: the service's own settings say so
-    for file in Path(r"C:\ProgramData\NeoDesk Headless\config").glob("*2.toml"):
-        e.ps("Stop-Service -Name 'NeoDesk Headless' -Force", 90)
-        time.sleep(3)
-        text = file.read_text(encoding="utf-8")
-        file.write_text(re.sub(rf"(?m)^{OPTION} = .*$", f"{OPTION} = 'none'", text), encoding="utf-8")
-        e.ps("Start-Service -Name 'NeoDesk Headless'", 90)
+    disallow(e, folder)
     e.check("r: the server isn't allowed any more", bool(e.wait_for(lambda: allowed(e, folder) == "none", 60, 3)), allowed(e, folder))
     e.check("r: Headless is online again", e.online(device_id), device_id)
     time.sleep(20)
