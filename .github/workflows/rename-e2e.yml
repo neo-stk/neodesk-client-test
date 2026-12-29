@@ -859,7 +859,7 @@ jobs:
       max-parallel: 1
       matrix:
         include: ${{ fromJSON(contains(inputs.mac_matrix, '"scheme"') && inputs.mac_matrix || '[{"os":"macos-15-intel","scheme":"http"},{"os":"macos-15-intel","scheme":"https"},{"os":"macos-15","scheme":"http"},{"os":"macos-15","scheme":"https"}]') }}
-    name: mac-join ${{ matrix.scheme }} ${{ matrix.os }}
+    name: mac-join ${{ matrix.app || 'companion' }} ${{ matrix.scheme }} ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
@@ -876,6 +876,7 @@ jobs:
       - name: The console's line
         env:
           SCHEME: ${{ matrix.scheme }}
+          APP: ${{ matrix.app || 'companion' }}
           OUT: ${{ github.workspace }}/out
           RELEASES: ${{ github.workspace }}/releases
           E2E_PART: mac-join
@@ -891,7 +892,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: mac-join-${{ matrix.scheme }}-${{ matrix.os }}
+          name: mac-join-${{ matrix.app || 'companion' }}-${{ matrix.scheme }}-${{ matrix.os }}
           path: out
 
   # Where a settings command writes on a Mac while nothing of the app runs

@@ -14,7 +14,7 @@ never had NeoDesk (test repo only).
 What the job publishes leaves out the script and every line with a command
 line in it.
 
-Env: SCHEME, SERVER_NEW, OUT, E2E_GITHUB_TOKEN, and for console_e2e.py
+Env: SCHEME, APP (companion, or desktop), SERVER_NEW, OUT, E2E_GITHUB_TOKEN, and for console_e2e.py
 E2E_PART, E2E_REPO, RELEASES.
 """
 
@@ -33,7 +33,7 @@ import console_e2e as e
 HTTPS = os.environ["SCHEME"] == "https"
 NAME = "desk.e2e.test"
 BASE = f"https://{NAME}" if HTTPS else e.CONSOLE
-APP, QUERY = "NeoDesk Companion", ""
+APP, QUERY = ("NeoDesk Desktop", e.FOR_DESKTOP) if os.environ.get("APP") == "desktop" else ("NeoDesk Companion", "")
 PROGRAM = Path(f"/Applications/{APP}.app/Contents/MacOS/{APP}")
 ARCH = "arm64" if platform.machine() == "arm64" else "x64"
 TLS = e.WORK / "tls"
@@ -88,6 +88,19 @@ def join(c):
     e.info("the app it offers", [f"{d['app']} {d['version']}" for d in page["downloads"] if (d["os"], d["arch"]) == ("macos", ARCH)])
     line = page.get("install_command", "")
     e.check("the console shows a line for this address", f"{BASE}/join/" in line)
+
+    # The served script and its key are only compared here; neither is written
+    # to a log or an uploaded file.
+    status, _, raw = e.fetch(f"{BASE}/join/{invite['code']}/install.sh{QUERY}")
+    script = raw.decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray)) else str(raw)
+    e.check("the console serves the install script", status == 200)
+    key = next((m.group(1).strip().strip("'\"") for m in re.finditer(r"(?m)^\s*KEY=(.*)$", script)), None)
+    passes_key = any(re.search(r"\$\{?KEY\b", ln) for ln in script.splitlines() if re.search(r"(^|\s)--?[a-z]", ln))
+    if HTTPS:
+        e.check("the script names no key over https", key == "")
+    else:
+        e.check("the script names the server's key over http", bool(key))
+        e.check("the join line passes the key on", passes_key)
 
     started = time.time()
     code, said = e.run(["bash", "-c", line], 600)
