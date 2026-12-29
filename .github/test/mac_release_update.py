@@ -92,6 +92,15 @@ def programs(app):
     return {str(p.relative_to(app)): hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
 
 
+def replaced(new):
+    """Whether the installed programs are the new ones; not while the update
+    is putting them there and one of them is missing"""
+    try:
+        return programs(APP) == new
+    except FileNotFoundError:
+        return False
+
+
 def version_in(dmg):
     return re.sub(r"-macos-.*", "", dmg.name.removeprefix("neodesk-"))
 
@@ -370,7 +379,7 @@ try:
     old_service = hashlib.sha256((APP / "Contents/MacOS/service").read_bytes()).hexdigest()
     limit = (password if KIND == "password" else silent)(old, identity)
     begin, since = time.monotonic(), int(time.time())
-    done = wait_for(lambda: programs(APP) == new and not list(APP.parent.glob(f"{NAME}.app.*")) and service_running(), limit, 5)
+    done = wait_for(lambda: replaced(new) and not list(APP.parent.glob(f"{NAME}.app.*")) and service_running(), limit, 5)
     info("until the new build ran", f"{time.monotonic() - begin:.0f} s")
     check(f"the release updates to {NEW_VERSION}", done, f"{cli('--version')} {service_log().splitlines()[-4:]}")
     took = timer.end()
