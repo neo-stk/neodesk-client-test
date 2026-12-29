@@ -78,12 +78,6 @@ on:
       pair_parts:
         description: "pair: what to check, of sessions, chat, displays, files, signin and tunnels (password: of them only the changed password); service: NeoDesk Headless on Windows, alone; autologin-old: auto login with old_desktop on both sides; waiting: a call the person on Windows hasn't answered yet, with old_desktop desktop-v1.6.0"
         default: "sessions displays files signin"
-      kept_kinds:
-        description: "password-kept: the cases, as a JSON list: exe, msi, portable, exe-2fa, exe-removed"
-        default: '["exe","msi","portable","exe-2fa","exe-removed"]'
-      kx_old_desktop:
-        description: "console, win-desktop: a released Desktop (e.g. desktop-v1.6.0-rc.3) for sessions between it and desktop_run in both directions, with the key exchange version each ran (empty: skipped)"
-        default: ""
       require_device_audit:
         description: "console, win-desktop and linux-rules: fail when the build under test has no device audit file (neodeskapp/neodesk-client#270); its checks run whenever the build has it"
         type: boolean

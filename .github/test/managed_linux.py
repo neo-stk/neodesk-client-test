@@ -31,7 +31,7 @@ def say(*a): print(time.strftime("%H:%M:%S", time.gmtime()), *a, flush=True)
 
 
 def check(name, ok, detail=""):
-    print(f"{'PASS' if ok else 'FAIL'}\t{name}\t{detail if not ok or len(str(detail)) < 160 else str(detail)[:160]}", flush=True)
+    print(f"{'PASS' if ok else 'FAIL'}\t{name}\t{str(detail).replace(chr(10), ' | ')[:160 if ok else 1500]}", flush=True)
     if not ok: failed.append(name)
     return bool(ok)
 
