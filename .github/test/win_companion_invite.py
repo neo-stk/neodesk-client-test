@@ -105,9 +105,10 @@ def main():
     setup = FILES / f"NeoDesk-Setup-{NAME}_5443-{code}.exe"; shutil.copy(os.environ["SETUP"], setup)
     ps(f"icacls C:\\nd-invite /grant '{PERSON}:(OI)(CI)RX' /T")
     said = as_person(f"Start-Process -Credential $cred -LoadUserProfile -FilePath '{setup}' -WorkingDirectory C:\\nd-invite")
-    title = wait_for(lambda: next((w.split(":", 1)[1] for w in windows()), None), 90, 2)
-    if not check("the setup file opens its window", title, f"{said} {processes()}"): return
-    time.sleep(6); page = shows(title, NAME, "administrator") or texts(title); shot("1-before-the-install")
+    # The window has another title until its page is there
+    title = wait_for(lambda: next((n for n in (w.split(":", 1)[1] for w in windows()) if texts(n)), None), 120, 2)
+    if not check("the setup file opens its window", title, f"{said} {processes()} {windows()}"): return shot("no-window")
+    info("its title", title); page = shows(title, NAME, "administrator") or texts(title); shot("1-before-the-install")
     check("the page before the install names the server", any(NAME in t for t in page), page)
     check("and says what needs an administrator's yes", any("administrator" in t.lower() and "password" in t.lower() for t in page), page)
     check("nothing is installed yet", not APP.exists())
