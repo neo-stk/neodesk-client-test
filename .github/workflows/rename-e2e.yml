@@ -1189,6 +1189,17 @@ jobs:
             find run-* rights-* -type f 2>/dev/null || true
             exit 0
           fi
+          if [ "${{ matrix.part }}" = win-terminal ]; then
+            # The Headless of desktop_run, or the released one of old_desktop
+            # (mode released)
+            if [ "${{ matrix.mode }}" = released ]; then
+              gh release download "${{ inputs.old_desktop }}" -R "$SRC" -D run-headless -p "neodesk-headless-*-windows-x86_64.zip"
+            else
+              gh run download "${{ inputs.desktop_run }}" -R "$SRC" -n neodesk-headless-windows-x86_64 -D run-headless
+            fi
+            find run-headless -type f
+            exit 0
+          fi
           if [ "${{ matrix.part }}" = mac-session ]; then
             arch=aarch64
             if [ "$(uname -m)" = x86_64 ]; then arch=x86_64; fi
@@ -1333,7 +1344,7 @@ jobs:
       # Their server has no stand-in for GitHub that would hold the apps'
       # published releases back
       - name: Keep the published releases out of reach
-        if: endsWith(matrix.part, '-sealing') || matrix.part == 'linux-login' || matrix.part == 'linux-session' || matrix.part == 'linux-checks' || matrix.part == 'mac-session'
+        if: endsWith(matrix.part, '-sealing') || matrix.part == 'linux-login' || matrix.part == 'linux-session' || matrix.part == 'linux-checks' || matrix.part == 'mac-session' || matrix.part == 'win-terminal'
         shell: bash
         run: bash .github/test/published-releases.sh block
       - name: Console test

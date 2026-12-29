@@ -9,11 +9,14 @@ up to date: the page's words, whether the terminal is open, and whether it is
 over or was refused. While it runs
 it types every line that is added to <out dir>/<label>.type, and it ends when
 <out dir>/<label>.stop is there or after TERMINAL_SECONDS. What a line did is
-for the caller to find out on the device.
+for the caller to find out on the device, or in the terminal's own words
+("screen"). With TERMINAL_ASK_ANYWAY the page doesn't hear that the account may
+open no shell, so it asks for one.
 """
 
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -24,7 +27,7 @@ console, user, password_file, device, out_dir, label = sys.argv[1:7]
 files = "files" in sys.argv[7:]
 OUT = Path(out_dir)
 SECONDS = int(os.environ.get("TERMINAL_SECONDS", "600"))
-state = {"signed_in": False, "open": False, "over": False, "typed": 0, "text": "", "notes": [], "ended": False}
+state = {"signed_in": False, "open": False, "over": False, "typed": 0, "text": "", "screen": "", "notes": [], "ended": False}
 
 
 def save():
@@ -40,11 +43,24 @@ def shot(page, name):
         state["notes"].append(f"{name}: {err!r}"[:200])
 
 
+def as_allowed(route):
+    """The server's answer about the device's shell, as if the account had one"""
+    answer = route.fetch()
+    route.fulfill(response=answer, json={**answer.json(), "may_shell": True})
+
+
+def shown(page):
+    rows = page.locator(".xterm-rows")
+    return rows.first.inner_text()[-4000:] if rows.count() else ""
+
+
 with sync_playwright() as p:
     browser = p.chromium.launch()
     # The certificate is the test's own
     context = browser.new_context(viewport={"width": 1280, "height": 800}, ignore_https_errors=True)
     page = context.new_page()
+    if os.environ.get("TERMINAL_ASK_ANYWAY"):
+        page.route(re.compile(r"/api/devices/[^/]+/shell$"), as_allowed)
     page.on("console", lambda m: state["notes"].append(f"{m.type}: {m.text}"[:300]) if m.type in ("error", "warning") and len(state["notes"]) < 40 else None)
     try:
         page.goto(f"{console}/remote/login", wait_until="networkidle", timeout=60000)
@@ -61,6 +77,7 @@ with sync_playwright() as p:
         while time.time() < began + SECONDS and not (OUT / f"{label}.stop").exists():
             time.sleep(1)
             state["text"] = page.inner_text("body")[:6000]
+            state["screen"] = shown(page)
             screen = page.locator(".xterm-helper-textarea")
             # The widget is there too when the device refused; then it offers
             # to connect anew

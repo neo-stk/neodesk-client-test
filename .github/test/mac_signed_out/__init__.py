@@ -27,6 +27,8 @@ import subprocess
 import time
 from pathlib import Path
 
+from browser_terminal import Terminal
+
 from . import seal
 
 HERE = Path(__file__).resolve().parent
@@ -318,33 +320,6 @@ def sign_out(e):
     return signed_out()
 
 
-class Terminal:
-    """A terminal of the console's browser client (terminal.py)."""
-
-    def __init__(self, e, device_id, label, *more, seconds=600):
-        self.e, self.label = e, label
-        self.proc = subprocess.Popen([e.sys.executable, str(HERE.parent / "terminal.py"), e.CONSOLE, "admin", str(e.WORK / "admin-password"), device_id, str(e.OUT), label, *more],
-                                     env={**os.environ, "TERMINAL_SECONDS": str(seconds)}, stdout=(e.OUT / f"{label}.log").open("ab"), stderr=subprocess.STDOUT)
-
-    def state(self):
-        try:
-            return json.loads((self.e.OUT / f"{self.label}.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return {}
-
-    def type(self, line):
-        with (self.e.OUT / f"{self.label}.type").open("a", encoding="utf-8") as f:
-            f.write(line + "\n")
-
-    def close(self):
-        (self.e.OUT / f"{self.label}.stop").write_text("", encoding="utf-8")
-        try:
-            self.proc.wait(40)
-        except subprocess.TimeoutExpired:
-            self.proc.kill()
-        return self.state()
-
-
 INSIDE = """#!/bin/sh
 # Typed into the terminal: what this session is
 p={shared}/probe; o={shared}/out/$1; mkdir -p "$o"; chmod 777 "$o"
@@ -403,10 +378,7 @@ def log_lines(e):
 def window(e, c):
     """A released app at the login window: whose it is there, what macOS tells
     it, and that it opens nothing."""
-    import sys
-
     import mac_root
-    e.sys = sys
     if not build(e):
         return
     accounts(e)
@@ -430,10 +402,7 @@ def window(e, c):
 
 
 def round_(e, c):
-    import sys
-
     import mac_root
-    e.sys = sys
     if not build(e):
         return
     passwords = accounts(e)
