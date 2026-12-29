@@ -25,6 +25,7 @@ import os
 import re
 import time
 import uuid
+from pathlib import Path
 
 import win_rights as rights
 from browser_terminal import Terminal
@@ -80,10 +81,10 @@ def attempt(e, device_id, label, account, **who):
     return bool(answer), started, state
 
 
-def opens(e, c, device_id, account, when):
+def opens(e, c, device_id, account, when, **who):
     shell_account(e, c, device_id, account)
     kind = "an administrator" if account == e.PORTABLE_ADMIN else "a standard user"
-    answer, started, state = attempt(e, device_id, f"open-{account}-{when.replace(' ', '-')}", account)
+    answer, started, state = attempt(e, device_id, f"open-{account}-{when.replace(' ', '-')}", account, **who)
     ok = e.check(f"t: {when}, shell account {kind}: a terminal opens and whoami answers with the account", answer, words(state.get("screen") or state.get("text", ""))[-300:])
     e.check(f"t: {when}, shell account {kind}: the shell is the account's", bool(started) and all(line.split()[-1] == account for line in started), started)
     if not ok:
@@ -134,9 +135,17 @@ def refusals(e, c, folder, device_id):
     file = operator(e, c)
     refused(e, device_id, "refused-permission", account, "nobody signed in, an account without the terminal permission",
             r"can.t open a shell on this device", user=OPERATOR, password_file=file)
-    # The page stops that account by itself. Without the page's own check
+    # The page stops that account by itself. Without the page's own check the
+    # server ends the request, and the page only sees that nothing came back.
+    # The server's line for it doesn't name the permission, so the account
+    # gets just that one afterwards, and its terminal opens
+    since = e.server_log_size()
     refused(e, device_id, "refused-permission-asked", account, "nobody signed in, the same account asking past the page",
-            r"(?i)permission|may not|not allowed|can.t open a shell", user=OPERATOR, password_file=file, ask_anyway=True)
+            r"rendezvous timeout", user=OPERATOR, password_file=file, ask_anyway=True)
+    e.check("t: the server ended that request", e.server_log_has("cause=scope-mismatch", since))
+    status, answer = c.json("POST", "/api/panel/role-permissions", {"role": "operator", "permission": "device.shell", "granted": True})
+    e.check("t: the account's role gets the terminal permission", status == 200, f"HTTP {status} {json.dumps(answer)[:200]}")
+    opens(e, c, device_id, account, "nobody signed in and the account has the permission", user=OPERATOR, password_file=file)
 
     org = e.device_org("t", device_id)
     status, answer = e.api_json("PUT", f"/api/org/{org}/policy/security", {"allowed_operators": ["somebody-else"]})
@@ -160,11 +169,14 @@ def released(e, c, device_id, when):
     for account in (e.PORTABLE_ADMIN, e.PORTABLE_PERSON):
         shell_account(e, c, device_id, account)
         answer, started, state = attempt(e, device_id, f"released-{account}-{when.replace(' ', '-')}", account)
-        page = words(state.get("screen") or state.get("text", ""))[-300:]
+        page = words(state.get("text", ""))[-400:]
         if account == e.PORTABLE_ADMIN:
             e.info(f"t: {when}, shell account an administrator: the release opens a terminal", f"{answer} {page}")
         else:
             e.check(f"t: {when}, shell account a standard user: the release opens no terminal", state.get("signed_in") and not answer and not started, page)
+            # And not for another reason, such as a computer that is offline
+            why = "No active console user" if when == "nobody signed in" else "Timeout waiting for pipe connection"
+            e.check(f"t: {when}, shell account a standard user: the release fails the way it is known to", why in state.get("text", ""), page)
 
 
 def main_part(e, c):
@@ -175,10 +187,13 @@ def main_part(e, c):
             folder = rights.install_headless(e)
             if not folder:
                 return
-            version = e.cli(folder, "--version")
-            e.check("t: the version is the one to test", version == "1.7.2" if release else bool(version) and version != "1.7.2", version)
+            # A test build says the version of its release, only its zip tells
+            archive = next(Path(os.environ["RUN_HEADLESS"]).glob("*.zip")).name
+            e.check("t: the package is the one to test", (archive == "neodesk-headless-1.7.2-windows-x86_64.zip") == release, archive)
             program = lambda: hashlib.sha256((folder / "neodesk.exe").read_bytes()).hexdigest()  # noqa: E731
-            installed = program()
+            unpacked = next((e.WORK / "headless-win").rglob("neodesk.exe"))
+            installed = hashlib.sha256(unpacked.read_bytes()).hexdigest()
+            e.check("t: the installed program is the package's", program() == installed, f"{e.cli(folder, '--version')} {installed[:16]}")
             rights.accounts(e)
             device_id = join(e, c, folder)
             if not device_id:
