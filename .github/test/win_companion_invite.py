@@ -6,7 +6,7 @@ the secure desktop. The console is on https with a certificate the computer
 trusts.
 
 Env: SERVER, SETUP (the Companion's setup of the build), OUT, WORK."""
-import json, os, shutil, subprocess, sys, time, uuid
+import ctypes, json, os, shutil, subprocess, sys, time, uuid
 from pathlib import Path
 
 import mesh_agent as m
@@ -74,8 +74,14 @@ def box(answer=""):
              "$c = New-Object System.Windows.Automation.PropertyCondition($a::ClassNameProperty, '#32770'); "
              "foreach ($w in $a::RootElement.FindAll($s::Descendants, $c)) { if ($w.Current.Name -notlike '*NeoDesk*') { continue }; "
              "foreach ($e in $w.FindAll($s::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) { ($e.Current.Name -replace '\\s+', ' '); "
-             f"if ('{answer}' -and $e.Current.Name.Replace('&', '') -eq '{answer}') {{ $e.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); 'pressed'; exit }} }} }}")
-    return [x.strip() for x in out.splitlines() if x.strip()]
+             f"if ('{answer}' -and $e.Current.Name.Replace('&', '') -eq '{answer}') {{ $r = $e.Current.BoundingRectangle; \"at $([int]($r.X + $r.Width / 2)) $([int]($r.Y + $r.Height / 2))\"; exit }} }} }}")
+    lines = [x.strip() for x in out.splitlines() if x.strip()]
+    if not answer: return lines
+    # With the mouse, as a person does; it counts once the box is gone
+    if not lines or not lines[-1].startswith("at "): return check(f"{answer} is in the question", False, lines)
+    x, y = map(int, lines[-1].split()[1:]); user = ctypes.windll.user32
+    user.SetCursorPos(x, y); time.sleep(0.4); user.mouse_event(2, 0, 0, 0, 0); time.sleep(0.1); user.mouse_event(4, 0, 0, 0, 0)
+    return check(f"{answer} in the question closes it", wait_for(lambda: not box() and not any("--allow-server" in p for p in processes()), 30), box())
 
 
 def approve(what):
@@ -152,7 +158,7 @@ def main():
     check("over https the server has proved its key, so there is no warning", asked and not any("didn't prove" in x for x in asked), asked)
     check("still not allowed before the yes", allowed() != key)
     if os.environ.get("ANSWER") != "straight":
-        check("No in the question", "pressed" in box("No")); time.sleep(6); check("after a No the server still isn't allowed", allowed() != key)
+        box("No"); time.sleep(3); check("after a No the server still isn't allowed", allowed() != key)
         shot("4b-after-the-no"); info("after the No", f"{texts(title)} {processes()}")
         for again in range(3):
             code_, out = ui("click", title, "Allow"); info("click on Allow again", f"{code_} {out.strip()[-200:]}"); time.sleep(3)
@@ -161,7 +167,7 @@ def main():
         if not approve("Allow again"): info("processes", processes()); return
         info("prompt came at click", again + 1)
         wait_for(box, 60, 2)
-    check("Yes in the question", "pressed" in box("Yes"))
+    box("Yes")
     check("after the yes the server is allowed", wait_for(lambda: allowed() == key, 30), allowed().replace(key, "<the server's key>"))
     time.sleep(5); home = texts(title); shot("5-allowed"); check("the window no longer says that it waits", home and not any("only after an administrator" in t for t in home), home)
     late = FILES / "late.txt"; status, number_, answer = task(console, number, late)
