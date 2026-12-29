@@ -96,7 +96,9 @@ def image():
     """The system without NeoDesk, with a desktop's session and nft"""
     base = f"{P}-base"
     sh("docker", "rm", "-f", base, check=False)
-    if RPM: name, script = "fedora:41", "dnf install -y -q systemd systemd-pam nftables curl python3 procps-ng iproute sudo xorg-x11-server-Xvfb openbox >/dev/null 2>&1; " + PERSON
+    # Fedora's shadow file has no read bit, and an Ubuntu host's AppArmor keeps
+    # unix_chkpwd in the container from reading it, so sudo would refuse
+    if RPM: name, script = "fedora:41", "dnf install -y -q systemd systemd-pam nftables curl python3 procps-ng iproute sudo xorg-x11-server-Xvfb openbox >/dev/null 2>&1; " + PERSON  + "\nchmod u+r /etc/shadow"
     else: name, script = "ubuntu:24.04", "export DEBIAN_FRONTEND=noninteractive; apt-get update -qq; apt-get install -y -qq systemd systemd-sysv dbus nftables curl ca-certificates python3 procps iproute2 sudo libpam-systemd xvfb openbox >/dev/null 2>&1; systemctl mask systemd-resolved console-getty getty.target; " + PERSON
     sh("docker", "run", "--name", base, name, "sh", "-ec", script, timeout=600)
     sh("docker", "commit", base, IMAGE); sh("docker", "rm", "-f", base)
