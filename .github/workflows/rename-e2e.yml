@@ -37,7 +37,7 @@ on:
         description: "NeoDesk server release the apps join"
         default: v3.6.0
       jobs:
-        description: "Jobs to run: macos windows linux tests updater mac-release-update mac-profile mac-cli-home mac-first-line mac-join installer lock lock-mac mac-sockets portable-win display-record pair; mac-signed-out: terminal and files on a managed Mac while nobody is signed in, on the Macs console_matrix names (see the job); password-kept: the permanent password still opens a session after an update from old_desktop to desktop_run, on Windows; mesh: an unmodified MeshCentral agent on Windows with the server of console_server_ref; updater-release: updater, starting from the released old_desktop"
+        description: "Jobs to run: macos windows linux tests updater mac-release-update mac-profile mac-cli-home mac-first-line mac-join installer lock lock-mac mac-sockets portable-win display-record pair; mac-signed-out: terminal and files on a managed Mac while nobody is signed in, on the Macs console_matrix names (see the job); password-kept: the permanent password still opens a session after an update from old_desktop to desktop_run, on Windows; mesh: an unmodified MeshCentral agent on Windows with the server of console_server_ref; idle: the idle time an installed Desktop tells the server of console_server_ref, on Windows; updater-release: updater, starting from the released old_desktop"
         default: "macos windows linux tests"
       firewall_headless_run:
         description: "installer: Headless artifact run for the firewall cases. When set, exercise firewall rules for all three apps using the supplied installer builds."
@@ -1066,7 +1066,7 @@ jobs:
   # has no release yet, with the console's web app embedded as the
   # releases have it: the Viewer (/remote) is part of it.
   console-server-build:
-    if: (contains(inputs.jobs, 'console') || contains(inputs.jobs, 'pair') || contains(inputs.jobs, 'mesh')) && (inputs.console_server_ref || (inputs.console_server == 'dev' && 'main' || '')) != ''
+    if: (contains(inputs.jobs, 'console') || contains(inputs.jobs, 'pair') || contains(inputs.jobs, 'mesh') || contains(inputs.jobs, 'idle')) && (inputs.console_server_ref || (inputs.console_server == 'dev' && 'main' || '')) != ''
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -1929,6 +1929,49 @@ jobs:
         if: always()
         with:
           name: mesh-windows-results
+          path: out
+
+  # The idle time the installed app tells a server beside it, against what
+  # Windows says for the session (win_idle.py). desktop_run is a run of the
+  # source repository with a Windows x64 build.
+  idle:
+    needs: console-server-build
+    if: contains(inputs.jobs, 'idle')
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: .github/test
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Fetch the server and the app
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n neodesk-console-server-built -D server
+          echo "server under test: $(cat server/commit.txt)"
+          gh run download "${{ inputs.desktop_run }}" -R "$SRC" -D app
+          find app -type f | head -20
+          cp "$(find app -name '*.exe' | grep -v portable | head -1)" setup.exe
+          python -m pip install --quiet cryptography websocket-client
+      - name: Keep the published releases out of reach
+        shell: bash
+        run: bash .github/test/published-releases.sh block
+      - name: The app with the server
+        shell: pwsh
+        env:
+          SERVER: ${{ github.workspace }}\server\neodesk-server-windows-amd64.exe
+          SETUP: ${{ github.workspace }}\setup.exe
+          OUT: ${{ github.workspace }}\out
+          WORK: C:\idle
+          PYTHONUTF8: "1"
+        run: python .github/test/win_idle.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: idle-windows-results
           path: out
 
   mac-shot:
