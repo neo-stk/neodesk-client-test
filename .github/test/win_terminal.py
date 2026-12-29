@@ -63,10 +63,22 @@ def shell_account(e, c, device_id, account):
     e.check(f"t: the console sets the shell account {account}", status == 200 and answer.get("shell_user") == account, f"HTTP {status} {json.dumps(answer)[:200]}")
 
 
+def programs(e):
+    """The shells below NeoDesk: number, account and command line. A terminal's
+    shell waits for input; what the service runs for its own checks is a
+    PowerShell that takes no input (-NonInteractive), whoever it runs as."""
+    lines = e.ps(f"$ours = (Get-CimInstance Win32_Process -Filter \"Name='neodesk.exe'\" | Where-Object ExecutablePath -like '{e.HEADLESS_WIN}*').ProcessId; "
+                 "Get-CimInstance Win32_Process | Where-Object { $ours -contains $_.ParentProcessId -and $_.Name -match '^(cmd|powershell|pwsh)' } | ForEach-Object { "
+                 "\"$($_.ProcessId)|$((Invoke-CimMethod -InputObject $_ -MethodName GetOwner).User)|$($_.CommandLine -replace '\\s+', ' ')\" }").splitlines()
+    found = [line.split("|", 2) for line in lines if line.count("|") >= 2]
+    shells = [f"{number} {account} {line}" for number, account, line in found if "-noninteractive" not in line.lower()]
+    return shells, [f"{number} {account} {line[:200]}" for number, account, line in found if "-noninteractive" in line.lower()]
+
+
 def attempt(e, device_id, label, account, **who):
     """Opens a terminal, types whoami and reads the answer in the browser.
     (the answer, the shells it started, the page at the end)"""
-    before = rights.shells(e, e.HEADLESS_WIN)
+    before, _ = programs(e)
     name = f"{os.environ['COMPUTERNAME']}\\{account}".lower()
     terminal = Terminal(e, device_id, label, seconds=240, **who)
     e.wait_for(lambda: (lambda s: s.get("open") or s.get("over") or s.get("ended"))(terminal.state()), 60, 1)
@@ -75,7 +87,10 @@ def attempt(e, device_id, label, account, **who):
     terminal.type("whoami")
     # A first shell of an account waits until Windows made its profile
     answer = e.wait_for(lambda: name in terminal.state().get("screen", "").lower(), 60, 1)
-    started = [line for line in rights.shells(e, e.HEADLESS_WIN) if line not in before]
+    shells, others = programs(e)
+    started = [line for line in shells if line not in before]
+    if others:
+        e.info(f"t: {label}: programs of the service itself", others)
     state = terminal.close()
     time.sleep(4)
     return bool(answer), started, state
@@ -86,7 +101,7 @@ def opens(e, c, device_id, account, when, **who):
     kind = "an administrator" if account == e.PORTABLE_ADMIN else "a standard user"
     answer, started, state = attempt(e, device_id, f"open-{account}-{when.replace(' ', '-')}", account, **who)
     ok = e.check(f"t: {when}, shell account {kind}: a terminal opens and whoami answers with the account", answer, words(state.get("screen") or state.get("text", ""))[-300:])
-    e.check(f"t: {when}, shell account {kind}: the shell is the account's", bool(started) and all(line.split()[-1] == account for line in started), started)
+    e.check(f"t: {when}, shell account {kind}: the shell is the account's", bool(started) and all(line.split()[1] == account for line in started), started)
     if not ok:
         e.info("t: what the device wrote", said_by_device(e))
     return ok
@@ -145,7 +160,7 @@ def refusals(e, c, folder, device_id):
     e.check("t: the server ended that request", e.server_log_has("cause=scope-mismatch", since))
     status, answer = c.json("POST", "/api/panel/role-permissions", {"role": "operator", "permission": "device.shell", "granted": True})
     e.check("t: the account's role gets the terminal permission", status == 200, f"HTTP {status} {json.dumps(answer)[:200]}")
-    opens(e, c, device_id, account, "nobody signed in and the account has the permission", user=OPERATOR, password_file=file)
+    opens(e, c, device_id, account, "nobody signed in and the same request with the permission", user=OPERATOR, password_file=file, ask_anyway=True)
 
     org = e.device_org("t", device_id)
     status, answer = e.api_json("PUT", f"/api/org/{org}/policy/security", {"allowed_operators": ["somebody-else"]})
