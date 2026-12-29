@@ -153,8 +153,13 @@ def main():
     check("still not allowed before the yes", allowed() != key)
     if os.environ.get("ANSWER") != "straight":
         check("No in the question", "pressed" in box("No")); time.sleep(6); check("after a No the server still isn't allowed", allowed() != key)
-        ui("click", title, "Allow")
-        if not approve("Allow again"): return
+        shot("4b-after-the-no"); info("after the No", f"{texts(title)} {processes()}")
+        for again in range(3):
+            code_, out = ui("click", title, "Allow"); info("click on Allow again", f"{code_} {out.strip()[-200:]}"); time.sleep(3)
+            if ps("(Get-Process consent -ErrorAction SilentlyContinue).Id"): break
+            shot(f"4c-after-click-{again + 1}"); time.sleep(12)
+        if not approve("Allow again"): info("processes", processes()); return
+        info("prompt came at click", again + 1)
         wait_for(box, 60, 2)
     check("Yes in the question", "pressed" in box("Yes"))
     check("after the yes the server is allowed", wait_for(lambda: allowed() == key, 30), allowed().replace(key, "<the server's key>"))

@@ -1993,6 +1993,10 @@ jobs:
   # A setup file with an invite makes a managed Companion (win_companion_invite.py)
   companion-invite:
     if: contains(inputs.jobs, 'companion-invite')
+    strategy:
+      fail-fast: false
+      matrix:
+        answer: [straight, "no-first"]
     runs-on: windows-2025
     timeout-minutes: 40
     steps:
@@ -2022,6 +2026,7 @@ jobs:
           SETUP: ${{ github.workspace }}\setup.exe
           OUT: ${{ github.workspace }}\out
           WORK: C:\invite
+          ANSWER: ${{ matrix.answer }}
           PYTHONUTF8: "1"
         run: python -u .github/test/win_companion_invite.py
       - name: Put the hosts file back
@@ -2031,7 +2036,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: companion-invite-results
+          name: companion-invite-${{ matrix.answer }}-results
           path: out
 
   # A Linux desktop its server manages, with the packages of desktop_run (managed_linux.py)
