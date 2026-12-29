@@ -5,17 +5,23 @@ package under test in a container with systemd, a published server beside it
 and a third container that stands for the rest of the network: a join as root,
 the approval, a task as root, an isolation that holds over a restart of the
 service, an update of the package and a boot, and a removal of the package
-that gives the network back at once, for good and also after a new install."""
+that gives the network back at once, for good and also after a new install.
+
+LOCAL=1 takes this computer itself, a throwaway desktop with somebody signed
+in, instead of the container: without the boot, with the screen part.
+Isolated, it can't be reached, so start it detached."""
 import http.cookiejar, json, os, secrets, ssl, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
 from pathlib import Path
 
 PACKAGE = Path(sys.argv[1]).resolve()
 SERVER_IMAGE = sys.argv[2] if len(sys.argv) > 2 else "ghcr.io/neo-stk/neodesk:4.3.6-rc.1"
+LOCAL = "LOCAL" in os.environ
 RPM = PACKAGE.suffix == ".rpm"
 P = "mng-" + ("rpm" if RPM else "deb")
 NET, SRV, DEV, OTHER, IMAGE = f"{P}-net", f"{P}-srv", f"{P}-dev", f"{P}-other", f"{P}-image"
 BASE = "https://desk.test:5443"
 failed = []
+PKG = PACKAGE if LOCAL else f"/pkg/{PACKAGE.name}"
 
 
 def sh(*args, check=True, timeout=300, data=None):
@@ -26,7 +32,7 @@ def sh(*args, check=True, timeout=300, data=None):
     return out
 
 
-def dev(script, check=False, timeout=300): return sh("docker", "exec", DEV, "sh", "-c", script, check=check, timeout=timeout)
+def dev(script, check=False, timeout=300): return sh(*(("sudo", "-n", "env", "HOME=/root") if LOCAL else ("docker", "exec", DEV)), "sh", "-c", script, check=check, timeout=timeout)
 def say(*a): print(time.strftime("%H:%M:%S", time.gmtime()), *a, flush=True)
 
 
@@ -71,19 +77,35 @@ def open_now(): return all(code not in ("000", "") for code in others().values()
 def cut_off(): return all(code in ("000", "") for code in others().values())
 def device(c, i):
     d = c("GET", f"/api/devices/{i}"); d = d.get("data", d); return d.get("device", d)
-def install(what=""): return dev(("dnf install -y -q --allowerasing " if RPM else "DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --allow-downgrades --reinstall ") + f"/pkg/{PACKAGE.name} 2>&1; echo exit $?", timeout=600)
+def install(what=""): return dev(("dnf install -y -q --allowerasing " if RPM else "DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --allow-downgrades --reinstall ") + f"{PKG} 2>&1; echo exit $?", timeout=600)
 def booted(): return wait(lambda: dev("systemctl is-system-running") in ("running", "degraded"), 90)
 def service_up(): return wait(lambda: dev("systemctl is-active neodesk") == "active", 60)
 
 
+# Somebody signed in to a desktop: a person's X session as logind lists it. The
+# service starts the person's part of the app only for one (through sudo), and
+# that part tells the server what the computer can do
+PERSON = r"""useradd -m anna
+printf 'auth sufficient pam_permit.so\naccount required pam_permit.so\nsession required pam_systemd.so class=user type=x11\n' > /etc/pam.d/desktop
+printf '[Service]\nExecStartPre=/bin/mkdir -p -m 1777 /tmp/.X11-unix\nExecStart=/usr/bin/Xvfb :0 -screen 0 1280x800x24 -ac\n[Install]\nWantedBy=multi-user.target\n' > /etc/systemd/system/xscreen.service
+printf '[Unit]\nRequires=xscreen.service\nAfter=xscreen.service systemd-logind.service systemd-user-sessions.service\n[Service]\nUser=anna\nPAMName=desktop\nEnvironment=DISPLAY=:0 XDG_SESSION_TYPE=x11 XDG_SESSION_CLASS=user\nExecStartPre=/bin/sleep 1\nExecStart=/usr/bin/openbox\nRestart=on-failure\n[Install]\nWantedBy=multi-user.target\n' > /etc/systemd/system/desktop.service
+systemctl enable xscreen desktop"""
+
+
 def image():
-    """The system without NeoDesk: only what a server install has, and nft"""
+    """The system without NeoDesk, with a desktop's session and nft"""
     base = f"{P}-base"
     sh("docker", "rm", "-f", base, check=False)
-    if RPM: name, script = "fedora:41", "dnf install -y -q systemd nftables curl python3 procps-ng iproute >/dev/null 2>&1"
-    else: name, script = "ubuntu:24.04", "export DEBIAN_FRONTEND=noninteractive; apt-get update -qq; apt-get install -y -qq systemd systemd-sysv dbus nftables curl ca-certificates python3 procps iproute2 >/dev/null 2>&1; systemctl mask systemd-resolved console-getty getty.target"
+    if RPM: name, script = "fedora:41", "dnf install -y -q systemd systemd-pam nftables curl python3 procps-ng iproute sudo xorg-x11-server-Xvfb openbox >/dev/null 2>&1; " + PERSON
+    else: name, script = "ubuntu:24.04", "export DEBIAN_FRONTEND=noninteractive; apt-get update -qq; apt-get install -y -qq systemd systemd-sysv dbus nftables curl ca-certificates python3 procps iproute2 sudo libpam-systemd xvfb openbox >/dev/null 2>&1; systemctl mask systemd-resolved console-getty getty.target; " + PERSON
     sh("docker", "run", "--name", base, name, "sh", "-ec", script, timeout=600)
     sh("docker", "commit", base, IMAGE); sh("docker", "rm", "-f", base)
+
+
+def boot(cut):
+    dev("systemctl mask neodesk"); sh("docker", "restart", "-t", "20", DEV); booted()
+    check("after a boot, before the service: the boot unit set the rules", table(), dev("systemctl status neodesk-isolation --no-pager | tail -12"))
+    dev("systemctl unmask neodesk; systemctl start neodesk"); service_up(); time.sleep(12); cut("after a boot")
 
 
 def main(tmp):
@@ -97,10 +119,11 @@ def main(tmp):
     sh("docker", "run", "-d", "--name", SRV, "--network", NET, "--network-alias", "desk.test", "--env-file", tmp / "env", "-v", f"{tmp}/key.pem:/ssl/key.pem:ro", "-v", f"{tmp}/ca.pem:/ssl/ca.pem:ro", SERVER_IMAGE)
     building.join()
     sh("docker", "run", "-d", "--name", OTHER, "--network", NET, IMAGE, "python3", "-m", "http.server", "8080", "-d", "/srv")
-    sh("docker", "run", "-d", "--name", DEV, "--hostname", "reception", "--network", NET, "--privileged", "--cgroupns", "private", "--tmpfs", "/run", "--tmpfs", "/run/lock", "-v", f"{PACKAGE.parent}:/pkg:ro", IMAGE, "/sbin/init")
+    if not LOCAL: sh("docker", "run", "-d", "--name", DEV, "--hostname", "reception", "--network", NET, "--privileged", "--cgroupns", "private", "--tmpfs", "/run", "--tmpfs", "/run/lock", "-v", f"{PACKAGE.parent}:/pkg:ro", IMAGE, "/sbin/init")
+    if LOCAL: dev(f"echo '{address(SRV)} desk.test # managed-linux-test' >> /etc/hosts")
     booted()
     trust = "/etc/pki/ca-trust/source/anchors/test.pem" if RPM else "/usr/local/share/ca-certificates/test.crt"
-    sh("docker", "cp", tmp / "ca.pem", f"{DEV}:{trust}"); dev("update-ca-trust" if RPM else "update-ca-certificates >/dev/null 2>&1")
+    dev(f"install -m 644 '{tmp}/ca.pem' {trust}") if LOCAL else sh("docker", "cp", tmp / "ca.pem", f"{DEV}:{trust}"); dev("update-ca-trust" if RPM else "update-ca-certificates >/dev/null 2>&1")
     if not RPM: dev("apt-get update -qq")
     out = install(); check("the package installs on a bare system", out.endswith("exit 0"), out[-500:])
     say("version", dev("neodesk --version"), "| arch", dev("uname -m"))
@@ -115,7 +138,7 @@ def main(tmp):
     text = dev("cat /etc/neodesk/neodesk-install.txt"); check("the managing file names the server and is Desktop's", "product=desktop" in text and "desk.test" in text, text)
     check("it holds no token", "token" not in text.lower(), text)
     check("only root changes it", dev("stat -c '%U %a' /etc/neodesk /etc/neodesk/neodesk-install.txt").splitlines() == ["root 755", "root 644"], dev("stat -c '%n %U %a' /etc/neodesk /etc/neodesk/*"))
-    i = dev("neodesk --get-id | tail -1"); check("the console has it online", wait(lambda: device(c, i).get("online"), 90), i)
+    i = dev("neodesk --get-id | tail -1"); check("the console has it online", wait(lambda: device(c, i).get("online"), 90), dev("loginctl --no-legend; ps -eo user,args | grep neodesk"))
     out = dev("neodesk --option custom-rendezvous-server elsewhere.test 2>&1; neodesk --option custom-rendezvous-server"); check("the server is fixed", "elsewhere.test" not in out.splitlines()[-1], out)
 
     waiting = lambda: next((k for k in c("GET", "/api/onboard/service-keys").get("keys") or [] if k.get("device_id") == i), None)
@@ -129,7 +152,7 @@ def main(tmp):
 
     task = c("POST", "/api/panel/fleet/tasks", {"name": "Install a package", "type": "install", "script": "tree", "targets": i, "schedule_type": "immediate", "timeout_seconds": 300, "retries": 0}); task = (task.get("task") or task); number = task.get("id") or task.get("task_id")
     run = lambda: next((r for r in c("GET", f"/api/panel/fleet/tasks/{number}/output").get("runs") or [] if r.get("device_id") == i and r.get("status") not in ("pending", "queued", "running", "sent", "waiting")), None)
-    done = wait(run, 300, 3); check("a task installs a package as root, with nobody signed in", done and dev("command -v tree"), json.dumps(done)[:600])
+    done = wait(run, 300, 3); check("a task installs a package as root", done and dev("command -v tree"), json.dumps(done)[:600])
 
     check("before the isolation the network is open", open_now() and not table(), others())
     def isolate(word):
@@ -142,18 +165,17 @@ def main(tmp):
         check(f"{word}: the rules are in force", table(), dev("nft list ruleset")[:600])
     cut("isolated"); check("isolated: the boot unit is on", dev("systemctl is-enabled neodesk-isolation") == "enabled", dev("systemctl is-enabled neodesk-isolation; ls -la /var/lib/neodesk-isolation"))
     dev("systemctl restart neodesk"); service_up(); time.sleep(12); cut("after a restart of the service")
-    out = (dev(f"rpm -U --force --nodeps /pkg/{PACKAGE.name} 2>&1; echo exit $?") if RPM else dev(f"DEBIAN_FRONTEND=noninteractive dpkg -i /pkg/{PACKAGE.name} 2>&1; echo exit $?")); check("the package updates over itself while isolated", out.endswith("exit 0"), out[-500:])
+    out = (dev(f"rpm -U --force --nodeps {PKG} 2>&1; echo exit $?") if RPM else dev(f"DEBIAN_FRONTEND=noninteractive dpkg -i {PKG} 2>&1; echo exit $?")); check("the package updates over itself while isolated", out.endswith("exit 0"), out[-500:])
     service_up(); time.sleep(12); cut("after an update of the package")
-    dev("systemctl mask neodesk"); sh("docker", "restart", "-t", "20", DEV); booted()
-    check("after a boot, before the service: the boot unit set the rules", table(), dev("systemctl status neodesk-isolation --no-pager | tail -12"))
-    dev("systemctl unmask neodesk; systemctl start neodesk"); service_up(); time.sleep(12); cut("after a boot")
+    if not LOCAL: boot(cut)
+    check("isolated: it is still online in the console", wait(lambda: device(c, i).get("online"), 60), device(c, i).get("online"))
 
     out = dev(("dnf remove -y -q neodesk" if RPM else "DEBIAN_FRONTEND=noninteractive apt-get remove -y -qq neodesk") + " 2>&1; echo exit $?"); check("the package is removed while isolated", out.endswith("exit 0"), out[-500:])
     def free(word):
         check(f"{word}: the rules are gone", not table() and "neodesk_isolation" not in dev("nft list tables"), dev("nft list tables"))
         check(f"{word}: the network is back", wait(open_now, 20), others())
     free("removed"); left = dev("ls -A /var/lib/neodesk-isolation /etc/neodesk 2>/dev/null; ls /usr/lib/systemd/system /etc/systemd/system | grep neodesk"); check("removed: no boot rules, managing file, service key or unit are left", not [x for x in left.split() if not x.endswith(":")], left)
-    sh("docker", "restart", "-t", "20", DEV); booted(); free("after another boot")
+    if not LOCAL: sh("docker", "restart", "-t", "20", DEV); booted(); free("after another boot")
     out = install(); check("it installs again", out.endswith("exit 0") and service_up(), out[-500:])
     time.sleep(45); free("45 s after the new install")
     check("the new install isn't managed", not dev("cat /etc/neodesk/neodesk-install.txt 2>/dev/null"), dev("ls -la /etc/neodesk"))
@@ -162,6 +184,7 @@ def main(tmp):
 def clean():
     for n in (DEV, SRV, OTHER, f"{P}-base"): sh("docker", "rm", "-f", "-v", n, check=False)
     sh("docker", "network", "rm", NET, check=False)
+    if LOCAL: dev("DEBIAN_FRONTEND=noninteractive apt-get purge -y -qq neodesk; nft delete table inet neodesk_isolation; sed -i '/managed-linux-test/d' /etc/hosts; rm -f /usr/local/share/ca-certificates/test.crt; update-ca-certificates --fresh >/dev/null")
 
 
 clean()
@@ -170,7 +193,7 @@ with tempfile.TemporaryDirectory() as folder:
     except Exception as err:
         failed.append(repr(err)); print(f"FAIL\tthe test ended early\t{err!r}")
     if failed:
-        print(dev("tail -n 60 $(ls -t /root/.local/share/logs/*/*/*rCURRENT.log 2>/dev/null | head -3) | cut -c1-300") if sh("docker", "ps", "-q", "-f", f"name={DEV}", check=False) else "no device")
+        print(dev("tail -n 60 $(ls -t /root/.local/share/logs/*/*/*rCURRENT.log 2>/dev/null | head -3) | cut -c1-300") if LOCAL or sh("docker", "ps", "-q", "-f", f"name={DEV}", check=False) else "no device")
         print(sh("docker", "logs", "--tail", "30", SRV, check=False)[-4000:])
     if "KEEP" not in os.environ: clean()
 print(f"\n{'FAIL' if failed else 'PASS'} {PACKAGE.name}: {len(failed)} failed", *failed, sep="\n  "); sys.exit(bool(failed))
