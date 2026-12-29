@@ -35,9 +35,9 @@ main (test repo only). One part per job:
                    browser, with an administrator and with a standard user
                    as the shell account, somebody signed in or nobody, and
                    who gets none (win_terminal.py, neo-stk/neodesk#1513).
-                   E2E_MODE build is the Headless of desktop_run, released
-                   the one of old_desktop desktop-v1.7.2, to show that the
-                   checks can fail
+                   E2E_MODE build and refused take the Headless of
+                   desktop_run, released the one of old_desktop
+                   desktop-v1.7.2, to show that the checks can fail
     linux-desktop  NeoDesk Desktop of desktop_run as it runs for a person
                    on Linux: a signed-in desktop session (linux-desktop.sh),
                    the service's own --server in it, its heartbeats, the

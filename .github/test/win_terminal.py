@@ -1,19 +1,20 @@
 """A terminal to NeoDesk Headless on Windows from the console in a browser
-(console_e2e.py, part win-terminal; neo-stk/neodesk#1513). Two modes, each on a
+(console_e2e.py, part win-terminal; neo-stk/neodesk#1513). Three modes, each on a
 computer of its own:
 
 build     the Headless of desktop_run. A terminal opens and answers a typed
           command with an administrator and with a standard user as the shell
           account, while somebody is signed in at the computer and while nobody
-          is. With nobody signed in it stays closed for an account without the
-          permission, for one that is no allowed operator, and while the server
-          isn't allowed to manage the computer.
+          is.
+refused   the same Headless while nobody is signed in. No terminal opens for an
+          account without the permission, for one that is no allowed operator,
+          and while the server isn't allowed to manage the computer.
 released  the Headless of old_desktop, desktop-v1.7.2: no terminal opens for a
           standard user, which shows that the checks above can fail.
 
 The job itself runs in the session of the person who is signed in, so it can't
 sign them out. It leaves the screen instead (tsdiscon), and the computer shows
-its sign-in screen. The two shell accounts never sign in.
+its sign-in screen; the runner's automatic sign-in is off from then on. The two shell accounts never sign in.
 
 `e` is console_e2e itself, whose checks, server and helpers this uses.
 """
@@ -101,7 +102,8 @@ def refused(e, device_id, label, account, what, reason, **who):
 def nobody_signed_in(e):
     """This job's session leaves the screen, which then belongs to nobody."""
     e.info("t: before", e.rdp("sessions"))
-    e.ps("tsdiscon (Get-Process -Id $PID).SessionId")
+    e.ps("$logon = 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon'; Set-ItemProperty $logon -Name AutoAdminLogon -Value '0'; "
+         "Remove-ItemProperty $logon -Name ForceAutoLogon -ErrorAction SilentlyContinue; tsdiscon (Get-Process -Id $PID).SessionId")
 
     def console():
         line = next((l for l in e.rdp("sessions").splitlines() if re.match(r"[ >]console\s", l)), "")
@@ -166,7 +168,7 @@ def released(e, c, device_id, when):
 
 
 def main_part(e, c):
-    build = e.MODE == "build"
+    release = e.MODE == "released"
     with e.section(f"t: a terminal to NeoDesk Headless on Windows, {e.MODE}"):
         try:
             e.info("t: Windows", e.ps("(Get-CimInstance Win32_OperatingSystem).Caption"))
@@ -174,23 +176,23 @@ def main_part(e, c):
             if not folder:
                 return
             version = e.cli(folder, "--version")
-            e.check("t: the version is the one to test", version.startswith("1.7.2") if not build else bool(version), version)
+            e.check("t: the version is the one to test", version == "1.7.2" if release else bool(version) and version != "1.7.2", version)
             program = lambda: hashlib.sha256((folder / "neodesk.exe").read_bytes()).hexdigest()  # noqa: E731
             installed = program()
             rights.accounts(e)
             device_id = join(e, c, folder)
             if not device_id:
                 return
-            for when in ("somebody signed in", "nobody signed in"):
+            for when in ("nobody signed in",) if e.MODE == "refused" else ("somebody signed in", "nobody signed in"):
                 if when == "nobody signed in" and not nobody_signed_in(e):
                     return
-                if build:
+                if e.MODE == "refused":
+                    refusals(e, c, folder, device_id)
+                elif release:
+                    released(e, c, device_id, when)
+                else:
                     for account in (e.PORTABLE_ADMIN, e.PORTABLE_PERSON):
                         opens(e, c, device_id, account, when)
-                else:
-                    released(e, c, device_id, when)
-            if build:
-                refusals(e, c, folder, device_id)
             e.check("t: the program is still the installed one", program() == installed)
         finally:
             os.environ.pop("ND_PERSON_PW", None)

@@ -1190,8 +1190,8 @@ jobs:
             exit 0
           fi
           if [ "${{ matrix.part }}" = win-terminal ]; then
-            # The Headless of desktop_run (mode build) or the released one of
-            # old_desktop (mode released)
+            # The Headless of desktop_run, or the released one of old_desktop
+            # (mode released)
             if [ "${{ matrix.mode }}" = released ]; then
               gh release download "${{ inputs.old_desktop }}" -R "$SRC" -D run-headless -p "neodesk-headless-*-windows-x86_64.zip"
             else
