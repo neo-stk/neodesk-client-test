@@ -68,6 +68,16 @@ def as_person(script):
     return out.read_text(encoding="utf-8", errors="replace").strip()
 
 
+def box(answer=""):
+    """The texts of the app's message box, a plain one of Windows; presses a button of it"""
+    out = ps("Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes; $a = [System.Windows.Automation.AutomationElement]; $s = [System.Windows.Automation.TreeScope]; "
+             "$c = New-Object System.Windows.Automation.PropertyCondition($a::ClassNameProperty, '#32770'); "
+             "foreach ($w in $a::RootElement.FindAll($s::Descendants, $c)) { if ($w.Current.Name -notlike '*NeoDesk*') { continue }; "
+             "foreach ($e in $w.FindAll($s::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) { ($e.Current.Name -replace '\\s+', ' '); "
+             f"if ('{answer}' -and $e.Current.Name.Replace('&', '') -eq '{answer}') {{ $e.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); 'pressed'; exit }} }} }}")
+    return [x.strip() for x in out.splitlines() if x.strip()]
+
+
 def approve(what):
     up = wait_for(lambda: ps("(Get-Process consent -ErrorAction SilentlyContinue).Id"), 40)
     if not check(f"{what}: Windows asks for an administrator", up): return False
@@ -91,7 +101,7 @@ def runs(console, number): return (console.json("GET", f"/api/panel/fleet/tasks/
 
 def main():
     m.OUT.mkdir(parents=True, exist_ok=True); m.WORK.mkdir(parents=True, exist_ok=True); FILES.mkdir(exist_ok=True)
-    m.certificate = win_idle.certificate; os.environ.update(SECRETS, PUBLIC_SERVER_ID="127.0.0.1", RUSTDESK_API_TLS="auto", PANEL_PUBLIC_HOST=NAME)
+    m.certificate = win_idle.certificate; os.environ.update(SECRETS, PUBLIC_SERVER_ID=NAME, RUSTDESK_API_TLS="auto", PANEL_PUBLIC_HOST=NAME)
     if not m.start_server(): return
     console = m.Console(); check("the admin signs in", console.sign_in())
     made = ps(f"Set-Service seclogon -StartupType Manual; Start-Service seclogon; foreach ($a in @('{PERSON}','Users','ND_PERSON_PW'), @('{ADMIN}','Administrators','ND_ADMIN_PW')) {{ "
@@ -124,7 +134,7 @@ def main():
     if not check("the computer joins the server and is online", device, console.json("GET", "/api/devices")[1]): return
     number = device["id"]; check("with the computer's own ID", cli("--get-id") == number, f"{cli('--get-id')} {number}"); info("version", cli("--version"))
     text = (APP / "neodesk-install.txt").read_text(encoding="utf-8", errors="replace")
-    check("the install wrote that it is the managed Companion of an invite", "companion=Y" in text and "invited=" in text, text)
+    check("the install wrote that it is the managed Companion of an invite", "invited=" in text and f"server={NAME}" in text and "token=" not in text, text.replace("\n", " | "))
     detail = json.dumps(console.json("GET", f"/api/onboard/invites/{(invite.get('invite') or invite).get('id')}")[1]); check("the invite names this computer", number in detail, detail[:300])
 
     allowed = lambda: cli("--option", "nd-allowed-server")
@@ -137,13 +147,18 @@ def main():
 
     code_, out = ui("click", title, "Allow"); info("click on Allow", out.strip()[-200:])
     if not approve("Allow"): return shot("allow-prompt")
-    box = wait_for(lambda: next((w.split(":", 1)[1] for w in windows() if w.split(":", 1)[1] != title or any("Yes" == t.replace("&", "") for t in texts(w.split(":", 1)[1]))), None), 40, 2)
-    asked = texts(box) if box else []; shot("4-the-question"); info("the question", f"{box!r} {asked}")
+    asked = wait_for(box, 60, 2) or []; shot("4-the-question"); info("the question", [x.replace(key, "<the server's key>") for x in asked])
     check("the question names the server and its key", any(NAME in t for t in asked) and any(key in t for t in asked), [t.replace(key, "<the server's key>") for t in asked])
+    check("over https the server has proved its key, so there is no warning", asked and not any("didn't prove" in x for x in asked), asked)
     check("still not allowed before the yes", allowed() != key)
-    code_, out = ui("click", box or title, "Yes"); info("click on Yes", out.strip()[-200:])
+    if os.environ.get("ANSWER") != "straight":
+        check("No in the question", "pressed" in box("No")); time.sleep(6); check("after a No the server still isn't allowed", allowed() != key)
+        ui("click", title, "Allow")
+        if not approve("Allow again"): return
+        wait_for(box, 60, 2)
+    check("Yes in the question", "pressed" in box("Yes"))
     check("after the yes the server is allowed", wait_for(lambda: allowed() == key, 30), allowed().replace(key, "<the server's key>"))
-    time.sleep(5); home = texts(title); shot("5-allowed"); check("the window no longer says that it waits", not any("only after an administrator" in t for t in home), home)
+    time.sleep(5); home = texts(title); shot("5-allowed"); check("the window no longer says that it waits", home and not any("only after an administrator" in t for t in home), home)
     late = FILES / "late.txt"; status, number_, answer = task(console, number, late)
     check("a task after the yes runs as the service", wait_for(lambda: late.exists() and "system" in late.read_text(errors="replace").lower(), 180, 3), f"HTTP {status} {json.dumps(runs(console, number_))[:400]} {late.read_text() if late.exists() else ''}")
 
