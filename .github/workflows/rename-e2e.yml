@@ -39,6 +39,9 @@ on:
       jobs:
         description: "Jobs to run: macos windows linux tests updater mac-release-update mac-profile mac-cli-home mac-first-line mac-join installer lock lock-mac mac-sockets portable-win display-record pair; mac-signed-out: terminal and files on a managed Mac while nobody is signed in, on the Macs console_matrix names (see the job); password-kept: the permanent password still opens a session after an update from old_desktop to desktop_run, on Windows; mesh: an unmodified MeshCentral agent on Windows with the server of console_server_ref; idle: the idle time an installed Desktop tells the server of console_server_ref, on Windows; updater-release: updater, starting from the released old_desktop"
         default: "macos windows linux tests"
+      macs:
+        description: "macos: the Macs to run on, as a JSON list"
+        default: '[{"os":"macos-15","arch":"aarch64","label":"arm64","goarch":"arm64"},{"os":"macos-15-intel","arch":"x86_64","label":"x64","goarch":"amd64"}]'
       linux_archs:
         description: "linux: the processors to run on, as a JSON list"
         default: '["x86_64","aarch64"]'
@@ -148,9 +151,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { os: macos-15, arch: aarch64, label: arm64, goarch: arm64 }
-          - { os: macos-15-intel, arch: x86_64, label: x64, goarch: amd64 }
+        include: ${{ fromJSON(inputs.macs) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
