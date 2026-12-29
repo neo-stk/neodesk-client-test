@@ -39,6 +39,9 @@ on:
       jobs:
         description: "Jobs to run: macos windows linux tests updater mac-release-update mac-profile mac-cli-home mac-first-line mac-join installer lock lock-mac mac-sockets portable-win display-record pair; mac-signed-out: terminal and files on a managed Mac while nobody is signed in, on the Macs console_matrix names (see the job); password-kept: the permanent password still opens a session after an update from old_desktop to desktop_run, on Windows; mesh: an unmodified MeshCentral agent on Windows with the server of console_server_ref; idle: the idle time an installed Desktop tells the server of console_server_ref, on Windows; updater-release: updater, starting from the released old_desktop"
         default: "macos windows linux tests"
+      linux_archs:
+        description: "linux: the processors to run on, as a JSON list"
+        default: '["x86_64","aarch64"]'
       firewall_headless_run:
         description: "installer: Headless artifact run for the firewall cases. When set, exercise firewall rules for all three apps using the supplied installer builds."
         default: ""
@@ -237,7 +240,14 @@ jobs:
 
   linux:
     if: contains(inputs.jobs, 'linux')
-    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON(inputs.linux_archs) }}
+    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-22.04-arm' || 'ubuntu-22.04' }}
+    env:
+      ARCH: ${{ matrix.arch }}
+      GOARCH: ${{ matrix.arch == 'aarch64' && 'arm64' || 'amd64' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
@@ -246,13 +256,13 @@ jobs:
       - name: Fetch the old releases, the server and the new builds
         run: |
           set -euo pipefail
-          gh release download "${{ inputs.old_desktop }}" -R "$SRC" -D old -p "neodesk-*-linux-x86_64.deb" -p "neodesk-*-linux-x86_64.rpm" -p "neodesk-*-linux-x86_64-suse.rpm"
-          gh release download "${{ inputs.server_ref }}" -R neodeskapp/neodesk -D server -p "neodesk-server-linux-amd64"
-          gh run download "${{ inputs.desktop_run }}" -R "$SRC" -p "neodesk-*-x86_64.deb" -p "neodesk-*-x86_64-rpms" -D new-raw
+          gh release download "${{ inputs.old_desktop }}" -R "$SRC" -D old -p "neodesk-*-linux-$ARCH.deb" -p "neodesk-*-linux-$ARCH.rpm" -p "neodesk-*-linux-$ARCH-suse.rpm"
+          gh release download "${{ inputs.server_ref }}" -R neodeskapp/neodesk -D server -p "neodesk-server-linux-$GOARCH"
+          gh run download "${{ inputs.desktop_run }}" -R "$SRC" -p "neodesk-*-$ARCH.deb" -p "neodesk-*-$ARCH-rpms" -D new-raw
           mkdir -p new-desktop && find new-raw -type f -exec cp {} new-desktop/ \;
           # The Companion's tarball is its deb unpacked; the deb is there before
           # the release bundle is.
-          gh run download "${{ inputs.companion_run }}" -R "$SRC" -p "neodesk-*-x86_64.deb" -D companion-raw
+          gh run download "${{ inputs.companion_run }}" -R "$SRC" -p "neodesk-*-$ARCH.deb" -D companion-raw
           mkdir -p new-companion && find companion-raw -name '*.deb' -exec cp {} new-companion/companion.deb \;
           find old new-desktop new-companion server -type f | sort
       - name: Update test
@@ -261,14 +271,14 @@ jobs:
           NEW_DESKTOP: ${{ github.workspace }}/new-desktop
           OUT: ${{ github.workspace }}/out
         run: |
-          chmod +x server/neodesk-server-linux-amd64
-          export SERVER_BIN="$PWD/server/neodesk-server-linux-amd64"
+          chmod +x server/neodesk-server-linux-$GOARCH
+          export SERVER_BIN="$PWD/server/neodesk-server-linux-$GOARCH"
           export NEW_COMPANION_DEB="$PWD/new-companion/companion.deb"
           bash .github/test/linux-update.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: linux-results
+          name: linux-${{ matrix.arch }}-results
           path: out
 
   # The Rust tests that need no media libraries (hbb_common, with the config

@@ -6,6 +6,7 @@
 set -u
 mkdir -p "$OUT"
 RESULTS="$OUT/results.txt"
+ARCH="${ARCH:-x86_64}"
 : > "$RESULTS"
 record() { printf '%s\t%s\t%s\n' "$1" "$2" "${3:-}" | tee -a "$RESULTS"; }
 check() { local name="$1"; shift; if "$@" >/dev/null 2>&1; then record PASS "$name"; else record FAIL "$name"; fi; }
@@ -57,8 +58,8 @@ check "server answers /api/health" curl -fsS http://127.0.0.1:21114/api/health
 KEY="$(tr -d '\r\n' < "$RUNNER_TEMP/server/id_ed25519.pub")"
 
 # --- deb on the runner, with its service ---
-old_deb="$(ls "$OLD"/neodesk-*-linux-x86_64.deb | head -n1)"
-new_deb="$(ls "$NEW_DESKTOP"/neodesk-*x86_64.deb | head -n1)"
+old_deb="$(ls "$OLD"/neodesk-*-linux-"$ARCH".deb | head -n1)"
+new_deb="$(ls "$NEW_DESKTOP"/neodesk-*"$ARCH".deb | head -n1)"
 info "old/new deb" "$(basename "$old_deb") / $(basename "$new_deb")"
 info "new deb control" "$(dpkg-deb -f "$new_deb" Package Version Replaces Conflicts Provides | tr '\n' ' ')"
 check "the new deb is still the package neodesk" test "$(dpkg-deb -f "$new_deb" Package)" = neodesk
@@ -145,8 +146,8 @@ rpm_test() { # image, old rpm, new rpm, installer
   check "$image: same server" grep -q '^server=127.0.0.1$' "$log"
   check "$image: setting kept" grep -q '^marker=kept$' "$log"
 }
-rpm_test fedora:40 "$(ls "$OLD"/neodesk-*-linux-x86_64.rpm | head -n1)" "$(ls "$NEW_DESKTOP"/neodesk-*x86_64.rpm | grep -v suse | head -n1)" "dnf install -y -q"
-rpm_test opensuse/leap:15.6 "$(ls "$OLD"/neodesk-*-linux-x86_64-suse.rpm | head -n1)" "$(ls "$NEW_DESKTOP"/neodesk-*x86_64-suse.rpm | head -n1)" "zypper --non-interactive --no-gpg-checks install --allow-unsigned-rpm --oldpackage"
+rpm_test fedora:40 "$(ls "$OLD"/neodesk-*-linux-"$ARCH".rpm | head -n1)" "$(ls "$NEW_DESKTOP"/neodesk-*"$ARCH".rpm | grep -v suse | head -n1)" "dnf install -y -q"
+rpm_test opensuse/leap:15.6 "$(ls "$OLD"/neodesk-*-linux-"$ARCH"-suse.rpm | head -n1)" "$(ls "$NEW_DESKTOP"/neodesk-*"$ARCH"-suse.rpm | head -n1)" "zypper --non-interactive --no-gpg-checks install --allow-unsigned-rpm --oldpackage"
 
 # --- The Companion's tarball: its deb, unpacked as the release does ---
 x="$(mktemp -d)"; mkdir -p "$x/root"; dpkg-deb -x "$NEW_COMPANION_DEB" "$x/root"
