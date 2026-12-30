@@ -37,7 +37,7 @@ on:
         description: "NeoDesk server release the apps join"
         default: v3.6.0
       jobs:
-        description: "Jobs to run: companion-invite: a setup file with an invite, on Windows; managed-lx: a Linux desktop its server manages; macos windows linux tests updater mac-release-update mac-profile mac-cli-home mac-first-line mac-join installer lock lock-mac mac-sockets portable-win display-record pair; mac-signed-out: terminal and files on a managed Mac while nobody is signed in, on the Macs console_matrix names (see the job); password-kept: the permanent password still opens a session after an update from old_desktop to desktop_run, on Windows; mesh: an unmodified MeshCentral agent on Windows with the server of console_server_ref; idle: the idle time an installed Desktop tells the server of console_server_ref, on Windows; updater-release: updater, starting from the released old_desktop"
+        description: "Jobs to run: companion-invite: a setup file with an invite, on Windows; managed-lx: a Linux desktop its server manages; mac-dmg: the published disk images; lx-repo: the update from pkg.neode.sk; macos windows linux tests updater mac-release-update mac-profile mac-cli-home mac-first-line mac-join installer lock lock-mac mac-sockets portable-win display-record pair; mac-signed-out: terminal and files on a managed Mac while nobody is signed in, on the Macs console_matrix names (see the job); password-kept: the permanent password still opens a session after an update from old_desktop to desktop_run, on Windows; mesh: an unmodified MeshCentral agent on Windows with the server of console_server_ref; idle: the idle time an installed Desktop tells the server of console_server_ref, on Windows; updater-release: updater, starting from the released old_desktop"
         default: "macos windows linux tests"
       macs:
         description: "macos: the Macs to run on, as a JSON list"
@@ -730,6 +730,7 @@ jobs:
           # A run's dmg into a folder. While the run goes on it is only in the
           # build's own artifact, under a name without the whole version
           dmg_of() {
+            case "$1" in desktop-v*) gh release download "$1" -R "$SRC" -p "neodesk-*-macos-$arch.dmg" -D "$2"; return ;; esac
             gh run download "$1" -R "$SRC" -p 'neodesk-desktop-*' -D "raw/$2/$1" || gh run download "$1" -R "$SRC" -n "neodesk-unsigned-macos-$arch" -D "raw/$2/$1"
             mkdir -p "$2"
             find "raw/$2/$1" -name "neodesk-*$arch.dmg" | while read -r file; do
@@ -760,6 +761,7 @@ jobs:
           path: old-src
           sparse-checkout: src/platform
       - name: Keep the published releases out of reach
+        if: matrix.kind != 'published'
         run: bash .github/test/published-releases.sh block
       - name: Update the release
         env:
@@ -2038,6 +2040,56 @@ jobs:
         with:
           name: companion-invite-${{ matrix.answer }}-results
           path: out
+
+  # The published disk images (desktop_run_next and companion_run_next name
+  # the releases): signed, notarised and stapled, and the ones SHA256SUMS lists
+  mac-dmg:
+    if: contains(inputs.jobs, 'mac-dmg')
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: .github/test
+      - name: Fetch the published disk images
+        run: |
+          set -euo pipefail
+          gh release download "${{ inputs.companion_run_next }}" -R "$SRC" -D companion -p '*-macOS-*.dmg' -p SHA256SUMS
+          gh release download "${{ inputs.desktop_run_next }}" -R "$SRC" -D desktop -p '*-macos-*.dmg' -p SHA256SUMS
+          ls -la companion desktop
+      - name: Gatekeeper and the stapled tickets
+        run: |
+          failed=0 n=0
+          say() { printf '%s\t%s\t%s\n' "$1" "$2" "$3"; [ "$1" = PASS ] || failed=1; }
+          for dmg in companion/*.dmg desktop/*.dmg; do
+            n=$((n + 1)); name="$(basename "$dmg")"
+            (cd "$(dirname "$dmg")" && grep " [*]\{0,1\}$name\$" SHA256SUMS | shasum -a 256 -c -) && say PASS "$name: is the one in SHA256SUMS" || say FAIL "$name: is the one in SHA256SUMS"
+            out="$(bash .github/test/macos-notarised.sh check "$dmg" 8ZANF9LQ39 2>&1)" && say PASS "$name: spctl and stapler accept the image" || say FAIL "$name: spctl and stapler accept the image"; echo "$out"
+            mount="$(mktemp -d)"; hdiutil attach -nobrowse -readonly -mountpoint "$mount" "$dmg" > /dev/null
+            app="$(ls -d "$mount"/*.app | head -1)"; echo "$(basename "$app") $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist") $(lipo -archs "$app/Contents/MacOS/service")"
+            out="$(bash .github/test/macos-notarised.sh check "$app" 8ZANF9LQ39 2>&1)" && say PASS "$name: spctl and stapler accept the app in it" || say FAIL "$name: spctl and stapler accept the app in it"; echo "$out"
+            hdiutil detach "$mount" -force > /dev/null
+          done
+          [ "$n" = 4 ] && say PASS "both images of both apps" || say FAIL "both images of both apps" "$n"
+          exit $failed
+
+  # NeoDesk Desktop on Linux has no updater of its own: the system updates it
+  # from pkg.neode.sk (linux-repo.sh). desktop_run_next names the release.
+  linux-repo:
+    if: contains(inputs.jobs, 'lx-repo')
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON(inputs.linux_archs) }}
+    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: .github/test
+      - name: The system's own update
+        run: |
+          release="${{ inputs.desktop_run_next }}"; bash .github/test/linux-repo.sh "${release#desktop-v}" 1.7.2 1.7.1
 
   # A Linux desktop its server manages, with the packages of desktop_run (managed_linux.py)
   managed-linux:

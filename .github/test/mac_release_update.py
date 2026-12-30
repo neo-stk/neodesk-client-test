@@ -11,6 +11,8 @@ it; the build it updates to keeps its own signature.
 KIND=trial: as silent, without the faults, and OLD_DMG is a build whose service
 runs from a copy already: the new version goes on trial.
 KIND=lost: the same, and the new version's service ends again and again.
+KIND=published: nothing stands in. The released app as people have it finds
+the published release NEW_DMG on GitHub by itself, and it goes on trial.
 KIND=password: the released app as it is, with its own privileged script, and
 then the new build's script (by_itself). The password goes into macOS' own dialog; when that takes
 no typing, the runner lets the request through without it.
@@ -215,6 +217,13 @@ def stand_in(key):
     return server, served, fake / "requests.log"
 
 
+def published(old, identity):
+    """On the Stable channel, as people have it"""
+    cli("--option", "allow-auto-update", "Y")
+    sh("sudo", "launchctl", "kickstart", "-k", LABEL)
+    return 900
+
+
 def silent(old, identity):
     server, served, requests = SERVER
     restart = lambda: sh("sudo", "launchctl", "kickstart", "-k", LABEL)  # noqa: E731
@@ -357,7 +366,7 @@ take_app(NEW_DMG, new_app)
 new, SERVER = programs(new_app), None
 sh("sudo", "rm", "-rf", APP)
 take_app(OLD_DMG, APP)
-if KIND != "password":
+if KIND not in ("password", "published"):
     SERVER = stand_in(key)
     trust_stand_in(key)
 sh("sudo", "xattr", "-cr", APP)
@@ -377,7 +386,7 @@ old = programs(APP)
 timer = state.PlistTimer()
 try:
     old_service = hashlib.sha256((APP / "Contents/MacOS/service").read_bytes()).hexdigest()
-    limit = (password if KIND == "password" else silent)(old, identity)
+    limit = {"password": password, "published": published}.get(KIND, silent)(old, identity)
     begin, since = time.monotonic(), int(time.time())
     done = wait_for(lambda: replaced(new) and not list(APP.parent.glob(f"{NAME}.app.*")) and service_running(), limit, 5)
     info("until the new build ran", f"{time.monotonic() - begin:.0f} s")
@@ -386,7 +395,7 @@ try:
     info("seconds each --write-plists of the new build ran", took)
     if state.has_copy(new_app):
         check("--write-plists stays well below the 60 seconds the old scripts give it", took and max(took) < 40, took)
-    if done and KIND == "trial":
+    if done and KIND in ("trial", "published"):
         # At once: the trial has begun
         # The repacked build takes itself for the old one and would update again
         state.on_trial(check, info, "after the update", NAME, DAEMON, old_service, service_log,
