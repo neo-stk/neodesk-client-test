@@ -2013,7 +2013,11 @@ jobs:
         run: |
           set -euo pipefail
           gh release download "${{ inputs.console_server }}" -R neodeskapp/neodesk -D server -p neodesk-server-windows-amd64.exe
-          gh run download "${{ inputs.companion_run }}" -R "$SRC" -n neodesk-windows-installers-x86_64 -D app
+          case "${{ inputs.companion_run }}" in
+            companion-v*) gh release download "${{ inputs.companion_run }}" -R "$SRC" -D app -p '*-x64.exe' -p SHA256SUMS
+              (cd app && grep -- '-x64.exe' SHA256SUMS | sha256sum -c -) ;;
+            *) gh run download "${{ inputs.companion_run }}" -R "$SRC" -n neodesk-windows-installers-x86_64 -D app ;;
+          esac
           find app -type f
           cp "$(find app -name '*.exe' | grep -v portable | head -1)" setup.exe
           python -m pip install --quiet cryptography websocket-client
@@ -2055,11 +2059,11 @@ jobs:
         run: |
           set -euo pipefail
           gh release download "${{ inputs.companion_run_next }}" -R "$SRC" -D companion -p '*-macOS-*.dmg' -p SHA256SUMS
-          gh release download "${{ inputs.desktop_run_next }}" -R "$SRC" -D desktop -p '*-macos-*.dmg' -p SHA256SUMS
-          ls -la companion desktop
+          if [ -n "${{ inputs.desktop_run_next }}" ]; then gh release download "${{ inputs.desktop_run_next }}" -R "$SRC" -D desktop -p '*-macos-*.dmg' -p SHA256SUMS; fi
+          ls -la companion desktop || true
       - name: Gatekeeper and the stapled tickets
         run: |
-          failed=0 n=0
+          shopt -s nullglob; failed=0 n=0
           say() { printf '%s\t%s\t%s\n' "$1" "$2" "$3"; [ "$1" = PASS ] || failed=1; }
           for dmg in companion/*.dmg desktop/*.dmg; do
             n=$((n + 1)); name="$(basename "$dmg")"
@@ -2070,7 +2074,8 @@ jobs:
             out="$(bash .github/test/macos-notarised.sh check "$app" 8ZANF9LQ39 2>&1)" && say PASS "$name: spctl and stapler accept the app in it" || say FAIL "$name: spctl and stapler accept the app in it"; echo "$out"
             hdiutil detach "$mount" -force > /dev/null
           done
-          [ "$n" = 4 ] && say PASS "both images of both apps" || say FAIL "both images of both apps" "$n"
+          want=${{ inputs.desktop_run_next != '' && 4 || 2 }}
+          [ "$n" = "$want" ] && say PASS "$want images checked" || say FAIL "$want images checked" "$n"
           exit $failed
 
   # NeoDesk Desktop on Linux has no updater of its own: the system updates it
