@@ -672,6 +672,10 @@ def main():
         after = p.facts(NEW, root=True)
         compare("after", before, after)
         p.said("the person's profile after it", p.facts(NEW))
+        if SUPPORT and after["ID"] and after["ID"] != identity:
+            # Another ID is its own finding above. The rest asks under it
+            p.info("the rest calls the Mac by its new ID", f"{identity} / {after['ID']}")
+            identity = after["ID"]
 
         p.quit(NEW)
         text = p.home(NEW, "home")
