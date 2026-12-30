@@ -790,7 +790,7 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(inputs.mac_matrix) }}
-    name: mac-profile ${{ matrix.kind }} ${{ matrix.who }} ${{ matrix.os }}
+    name: mac-profile ${{ matrix.kind }} ${{ matrix.who }} ${{ matrix.os }} ${{ matrix.build }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -803,14 +803,41 @@ jobs:
       - uses: actions/checkout@v5
         with:
           repository: ${{ inputs.source_repo }}
-          ref: ${{ matrix.kind == 'updater' && 'desktop-v1.6.1' || inputs.old_desktop }}
+          ref: ${{ matrix.kind == 'updater' && 'desktop-v1.6.1' || matrix.kind == 'agent' && 'support-v0.0.12' || matrix.kind == 'beside' && 'desktop-v1.5.0' || inputs.old_desktop }}
           path: old-src
           sparse-checkout: src/platform
       - uses: actions/download-artifact@v4
         with:
           name: neodesk-server-darwin
           path: server
+      # agent and beside take the Companion of the matrix entry's build, a run
+      # or a companion-v tag, over the old Support Agent or beside 1.5.0
+      - name: Fetch the Companion and what is there before it
+        if: matrix.kind == 'agent' || matrix.kind == 'beside'
+        env:
+          BUILD: ${{ matrix.build }}
+        run: |
+          set -euo pipefail
+          arch=aarch64 go=arm64 label=arm64
+          if [ "$(uname -m)" = x86_64 ]; then arch=x86_64 go=amd64 label=x64; fi
+          if [ "${{ matrix.kind }}" = agent ]; then
+            gh release download support-v0.0.12 -R "$SRC" -p "NeoDesk-Support-0.0.12-macOS-$label.tar.gz" -D old
+            gh release download desktop-v1.8.1 -R "$SRC" -p "neodesk-1.8.1-macos-$arch.dmg" -D caller
+          else
+            gh release download desktop-v1.5.0 -R "$SRC" -p "neodesk-1.5.0-macos-$arch.dmg" -D old
+          fi
+          case "$BUILD" in
+            companion-v*) gh release download "$BUILD" -R "$SRC" -p "*macOS-$label.dmg" -D new ;;
+            *) gh run download "$BUILD" -R "$SRC" -D raw -p "neodesk-companion-*-macos-$arch" -p "neodesk-unsigned-macos-$arch"
+               mkdir new; cp "$(find raw -name '*.dmg' | head -n1)" new/ ;;
+          esac
+          ls old new
+          printf 'OLD_DMG=%s\nNEW_DMG=%s\nCALLER_DMG=%s\nAPP=companion\n' "$(find "$PWD/old" -type f)" "$(find "$PWD/new" -type f)" "$(find "$PWD/caller" -type f 2>/dev/null || true)" >> "$GITHUB_ENV"
+          chmod +x "server/neodesk-server-darwin-$go"
+          echo "SERVER_BIN=$PWD/server/neodesk-server-darwin-$go" >> "$GITHUB_ENV"
+          python3 -m pip install --quiet cryptography pynacl
       - name: Fetch the release and the build
+        if: matrix.kind != 'agent' && matrix.kind != 'beside'
         env:
           TAG: ${{ matrix.kind == 'updater' && 'desktop-v1.6.1' || inputs.old_desktop }}
           RUNS: ${{ inputs.desktop_run }} ${{ inputs.desktop_run_next }}
@@ -849,7 +876,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: mac-profile-${{ matrix.kind }}-${{ matrix.who }}-${{ matrix.os }}
+          name: mac-profile-${{ matrix.kind }}-${{ matrix.who }}-${{ matrix.os }}${{ matrix.build && format('-{0}', matrix.build) }}
           path: out
 
   # The console's "Add a computer" line on a Mac, run as the server of

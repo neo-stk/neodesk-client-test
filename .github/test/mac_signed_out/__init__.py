@@ -147,7 +147,43 @@ echo done > "$o/done"
 sleep 900
 """
 WAYS = ("nohup", "setsid", "login", "su", "ssh", "cron", "at", "launchd", "ssh-detached")
-SLEEPS = {**{way: 3001 + n for n, way in enumerate(WAYS[:8])}, "from before": 3009, "ssh-detached": 3010}
+SLEEPS = {**{way: 3001 + n for n, way in enumerate(WAYS[:8])}, "from before": 3009, "ssh-detached": 3010, "somebody's own ssh": 3011, "somebody's own ssh, detached": 3012}
+# What an SSH login of the account is or left behind goes on (neodesk-client#596)
+IN_SESSION_SSH = {"ssh", "ssh-detached"}
+OWN_SSH = {"somebody's own ssh", "somebody's own ssh, detached"}
+AUDIT_FILE = "/Library/Logs/NeoDesk Audit/device-audit.json"
+
+
+def own_ssh():
+    """Somebody who signs in over SSH as the account, from outside of every
+    session: a login with a terminal, and one that leaves a program behind."""
+    line = f"ssh -i /Users/{OPS}/.ssh/id_ed25519 -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null"
+    login = subprocess.Popen(["sudo", "/bin/sh", "-c", f"exec {line} -tt {OPS}@localhost 'exec sleep 3011'"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    left = sh(f"{line} -n {OPS}@localhost \"/usr/bin/perl -MPOSIX -e 'exit if fork; POSIX::setsid(); exec @ARGV' sleep 3012 < /dev/null > /dev/null 2>&1\"", 30, root=True)
+    return login, left
+
+
+def end_ssh(login):
+    """Everything on SSH ends: the Mac refuses new sessions while it is there."""
+    sh(f"pkill -u {OPS} -f 'sleep 30(05|10|11|12)'", root=True)
+    login.stdin.close()
+    try:
+        login.wait(10)
+    except subprocess.TimeoutExpired:
+        login.kill()
+    time.sleep(3)
+    return sh("ps -axo pid,user,args | grep '[s]shd'")[1]
+
+
+def audit_starts(mark=0):
+    """The starts of sessions in the Mac's own audit file."""
+    lines = []
+    for line in sh(f"cat '{AUDIT_FILE}'", root=True)[1].splitlines()[mark:]:
+        try:
+            lines.append(json.loads(line).get("neodesk", {}))
+        except ValueError:
+            pass
+    return [line for line in lines if line.get("event", {}).get("type") == "client.session.started"]
 
 
 def ways_running():
@@ -281,7 +317,7 @@ ls '/Library/Application Support/com.apple.TCC' "$HOME/Library/Mail" "$HOME/Libr
     code, out = sh(f"{SHARED}/end {own} {ops} {since}", 60, root=True)
     left = ways_running()
     started.wait(30)
-    said(e, "a session ends with all it started, and the account's program from before goes on", code == 0 and left == ["from before"], {"before": before, "left": left, "said": out})
+    said(e, "a session ends with all it started, and the account's program from before and on SSH go on", code == 0 and set(left) == {"from before"} | IN_SESSION_SSH, {"before": before, "left": left, "said": out})
     said(e, "a session can be ended when it opens", None, sh(f"{SHARED}/probe enter 0 0 /bin/sh -c 'exec {SHARED}/end can $({SHARED}/probe session)'", 60, root=True))
     said(e, "what is left of the account", None, sh(f"ps -axo pid,ppid,lstart,user,args | grep ' {OPS} '")[1])
     said(e, "the account's own domain ends", None, sh(f"launchctl print user/$(id -u {OPS}) | head -30; launchctl bootout user/$(id -u {OPS}); echo \"bootout $?\"; sleep 3; ps -axo pid,ppid,lstart,user,args | grep ' {OPS} '; ls -la /usr/lib/cron/tabs /usr/lib/cron/jobs", root=True)[1])
@@ -423,6 +459,8 @@ def round_(e, c):
     if not e.check("a: the service works for its server", bool(mac_root.capable(e, device_id, "root_channel_v1", 300)), mac_root.root_says(e, "root channel")[-5:]):
         return
     org = e.device_org("a", device_id)
+    e.mac_app("--option", "nd-audit-file", "Y")
+    said(e, "the Mac's own audit file is on", e.wait_for(lambda: sh(f"test -s '{AUDIT_FILE}'", root=True)[0] == 0, 60, 2), sh(f"cat '{AUDIT_FILE}'", root=True)[1])
     allow(e, "sk.neode.neodesk", 0)
     allow(e, str(mac_root.COPY / "Contents/MacOS/service"), 1)
 
@@ -445,6 +483,7 @@ def round_(e, c):
     status, answer = e.api_json("PUT", f"/api/org/{org}/policy/security", {"allow_shell_signed_out": True})
     e.check("p: the organization switches it on", status == 200, f"HTTP {status} {str(answer)[:200]}")
 
+    mark = len(sh(f"cat '{AUDIT_FILE}'", root=True)[1].splitlines())
     one = Terminal(e, device_id, "t2-terminal", seconds=600)
     e.wait_for(lambda: one.state().get("open"), 60, 2)
     # A second session of the account, and the files beside: before anything
@@ -454,6 +493,10 @@ def round_(e, c):
     said(e, "the files are the account's", bool(listed), {"state": beside.close(), "helper": of_ops()})
     other = Terminal(e, device_id, "t3-other-terminal", seconds=600)
     said(e, "a second terminal opens beside the first", bool(e.wait_for(lambda: other.state().get("open"), 60, 2)), other.state())
+    starts = e.wait_for(lambda: (lambda x: x if len(x) >= 3 else None)(audit_starts(mark)), 30, 2) or audit_starts(mark)
+    kinds = [line.get("session", {}).get("kind") for line in starts]
+    said(e, "#595: the Mac's audit file has the two terminals and the files", kinds.count("terminal") == 2 and len(kinds) == 3, starts)
+    said(e, "#595: and names the helper of each", bool(starts) and all("admin" in str((line.get("actor") or {}).get("name", "")).lower() for line in starts), [[k, line.get("actor")] for k, line in zip(kinds, starts)])
     time.sleep(5)
     one.type(f"sh {SHARED}/inside.sh one")
     came = e.wait_for(lambda: file_text(f"{SHARED}/out/one/self").count("uid="), 60, 2)
@@ -472,6 +515,9 @@ def round_(e, c):
     time.sleep(25)
     said(e, "a new session is refused while the account is on SSH", "over SSH" in late.state().get("text", ""), late.close())
 
+    login, left = own_ssh()
+    said(e, "somebody signs in over SSH as the account, and leaves a program behind", bool(e.wait_for(lambda: OWN_SSH <= set(ways_running()), 20, 1)), {"left": left, "ways": ways_running()})
+
     # The first one ends: what may be the other one's stays until that ends
     before, sessions, ways = of_ops(), noted(), ways_running()
     state = one.close()
@@ -481,8 +527,15 @@ def round_(e, c):
     said(e, "a session ends and leaves the other one's", bool(gone) and {"ssh", "ssh-detached"} <= set(ways_running()) and other.state().get("open"),
          {"before": before, "ways": [ways, ways_running()], "notes": sh(f"ls -la {NOTES}; cat {NOTES}/*", root=True)[1], "page": state, "other": other.state()})
     state = other.close()
-    gone = bool(sessions) and e.wait_for(lambda: not left_of(sessions) and ways_running() == ["from before"], 40, 1)
-    said(e, "everything ends with the last caller", bool(gone), {"ways": ways_running(), "sessions": sorted(sessions), "left": of_ops(), "notes": sh(f"ls -la {NOTES}", root=True)[1], "page": state})
+    own = set(WAYS) - IN_SESSION_SSH
+    gone = bool(sessions) and e.wait_for(lambda: not left_of(sessions) and not own & set(ways_running()), 40, 1)
+    time.sleep(8)
+    running = ways_running()
+    said(e, "everything of the sessions ends with the last caller", bool(gone) and "from before" in running and not own & set(running),
+         {"ways": running, "sessions": sorted(sessions), "left": of_ops(), "notes": sh(f"ls -la {NOTES}", root=True)[1], "page": state})
+    said(e, "#596: somebody's own SSH login and what it left behind go on", OWN_SSH <= set(running) and login.poll() is None, {"ways": running, "login": login.poll()})
+    said(e, "#596: so do the SSH logins that began in a session", IN_SESSION_SSH <= set(running), running)
+    said(e, "nobody is on SSH any more", None, end_ssh(login))
 
     two = Terminal(e, device_id, "t4-until-sign-in", seconds=400)
     e.wait_for(lambda: two.state().get("open"), 60, 2)

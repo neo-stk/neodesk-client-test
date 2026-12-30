@@ -11,6 +11,12 @@ KIND=first-id: the same with an ID server only, whose API address is http too.
 KIND=first-https: the same with an https API, so a person's proxy comes over.
 KIND=no-service: the released NeoDesk Client, used without a service; then
 NeoDesk Desktop as in KIND=update.
+KIND=agent (APP=companion): the Support Agent of support-v0.0.12, put into
+Applications from its archive, as "NeoDesk Client.app", with its background
+service; then NeoDesk Companion as in KIND=update (neodesk-client#597). The
+Companion calls nobody, so NeoDesk Desktop (CALLER_DMG) does.
+KIND=beside (APP=companion): the released NeoDesk Client with its service,
+which has the same name, and the Companion beside it: both stay.
 The update by the app's own updater is KIND=silent of mac_release_update.py,
 which uses Profile from here when WHO is set.
 
@@ -57,6 +63,14 @@ NEW, OLD = "NeoDesk Companion" if COMPANION else "NeoDesk Desktop", "NeoDesk Cli
 STEM = "neodesk-companion" if COMPANION else "neodesk"
 DAEMON, AGENT = f"/Library/LaunchDaemons/sk.neode.{STEM}_service.plist", f"/Library/LaunchAgents/sk.neode.{STEM}_server.plist"
 SERVICE, AGENT_JOB = f"system/sk.neode.{STEM}_service", f"sk.neode.{STEM}_server"
+# The jobs of the old app: the Companion's was on the ones of Desktop then
+OLD_DAEMON, OLD_AGENT = "/Library/LaunchDaemons/sk.neode.neodesk_service.plist", "/Library/LaunchAgents/sk.neode.neodesk_server.plist"
+OLD_SERVICE, OLD_AGENT_JOB = "system/sk.neode.neodesk_service", "sk.neode.neodesk_server"
+SUPPORT = os.environ.get("KIND") == "agent"
+# What the old app calls itself, in its settings and its log
+OLD_PRODUCT = "NeoDesk Support Agent" if SUPPORT else OLD
+UPDATES = ("update", "agent")
+CALLER = "NeoDesk Desktop"
 SERVER_NAME = "desk.e2e.invalid"
 # The app looks this name up itself, in the hosts file
 API_NAME, API_ADDRESS, API_PORT = "api.e2e.invalid", "192.0.2.10", 8443
@@ -232,18 +246,19 @@ class Profile:
 
     def folder(self, app, root=False):
         home = Path("/var/root") if root else Path.home()
+        app = OLD_PRODUCT if app == OLD else app
         return home / "Library/Preferences" / f"sk.neode.{app.replace(' ', '-')}"
 
     def read(self, app, root=False):
         """The file with the key and the one with the settings."""
         out = []
         for part in ("", "2"):
-            code, text = sh("sudo", "cat", self.folder(app, root) / f"{app}{part}.toml")
+            code, text = sh("sudo", "cat", self.folder(app, root) / f"{OLD_PRODUCT if app == OLD else app}{part}.toml")
             out.append(tomllib.loads(text) if code == 0 else {})
         return out
 
     def write(self, app, part, table, root=False):
-        path = self.folder(app, root) / f"{app}{part}.toml"
+        path = self.folder(app, root) / f"{OLD_PRODUCT if app == OLD else app}{part}.toml"
         subprocess.run(["sudo", "sh", "-c", 'umask 077; cat > "$1"', "_", str(path)], input=to_toml(table), text=True, check=True)
         if not root:
             sh("sudo", "chown", self.user, path)
@@ -552,6 +567,9 @@ def main():
     try:
         p.signed_in_as(who)
         p.start()
+        if kind == "beside":
+            beside(p, check)
+            return 1 if failures else 0
         if kind == "first-https":
             p.start_https()
         elif kind == "first":
@@ -559,7 +577,7 @@ def main():
         elif kind == "first-id":
             p.api_server = ""
         put_app(Path(os.environ["NEW_DMG"] if first else os.environ["OLD_DMG"]), old_app, p.user if who == "admin" else "root")
-        if kind == "update":
+        if kind in UPDATES:
             install_released(p, Path(os.environ["OLD_SRC"]))
         else:
             sh("open", "-a", f"/Applications/{old_app}.app")
@@ -577,16 +595,20 @@ def main():
         start_app(p, old_app, kind)
         check("before: the app reaches its server, through the proxy", wait_for(lambda: p.registered(identity, since), 120, 3) and p.through_proxy(since), p.through_proxy(since)[-1:])
         before = p.facts(old_app)
-        owners = sh("stat", "-f", "%Su", *p.folder(old_app).glob(f"{old_app}*.toml"))[1].split()
+        owners = sh("stat", "-f", "%Su", *p.folder(old_app).glob("*.toml"))[1].split()
         check("before: the settings files are the person's own", set(owners) == {p.user}, owners)
         p.is_set(before)
-        answer = p.call("before", program, identity if first else f"127.0.0.1:{DIRECT}", p.password)
-        check("before: the password opens the Mac, and it asks for the two-factor code", answer.startswith("2fa"), answer)
-        if kind != "update":
+        if not SUPPORT:
+            answer = p.call("before", program, identity if first else f"127.0.0.1:{DIRECT}", p.password)
+            check("before: the password opens the Mac, and it asks for the two-factor code", answer.startswith("2fa"), answer)
+        if kind not in UPDATES:
             stop_app(p, old_app)  # The app's own server, which has no service
         check("before: no service of the app has noted an install", not p.marked())
-        jobs = [f for f in (DAEMON, AGENT) if Path(f).exists()]
-        check(f"before: the background service is {'' if kind == 'update' else 'not '}installed", len(jobs) == (2 if kind == "update" else 0), jobs)
+        jobs = [f for f in ((OLD_DAEMON, OLD_AGENT) if kind in UPDATES else (DAEMON, AGENT)) if Path(f).exists()]
+        check(f"before: the background service is {'' if kind in UPDATES else 'not '}installed", len(jobs) == (2 if kind in UPDATES else 0), jobs)
+        if SUPPORT:
+            body = Path(OLD_DAEMON).read_text(encoding="utf-8")
+            check("before: it is the Support Agent's, started from NeoDesk Client.app", f"/Applications/{OLD}.app/Contents/MacOS/service" in body and "support agent_service.err" in body, body[-700:])
 
         # The person puts the new app into Applications, starts it and has it
         # install its service
@@ -607,12 +629,17 @@ def main():
             check("without an answer nothing is installed", not Path(DAEMON).exists() and not p.marked())
         p.stays(who, "at the install: ")
         said = install(p, new_program)
-        if who == "person" and kind != "update":
+        if who == "person" and kind not in UPDATES:
             stays = re.search(r"doesn.?t take over the proxy", said, re.I)
             check(f"the install's output {'does not say' if kind == 'first-https' else 'says'} that the proxy stays behind", bool(stays) != (kind == "first-https"), said[-300:])
         installed = int(time.time())
-        whole = kind == "update" or who == "admin"
-        check(f"the install {'notes no new install' if kind == 'update' else 'notes a new install'}", p.marked() == (kind != "update"))
+        whole = kind in UPDATES or who == "admin"
+        check(f"the install {'notes no new install' if kind in UPDATES else 'notes a new install'}", p.marked() == (kind not in UPDATES))
+        if SUPPORT:
+            check("the old app is gone from Applications", not Path(f"/Applications/{OLD}.app").exists())
+            check("and so are its jobs", not Path(OLD_DAEMON).exists() and not Path(OLD_AGENT).exists() and sh("sudo", "launchctl", "print", OLD_SERVICE)[0] != 0)
+            check("the Companion has its own", Path(DAEMON).exists() and Path(AGENT).exists())
+            put_app(Path(os.environ["CALLER_DMG"]), CALLER, "root")
         compare = p.kept if whole else p.left
         after = p.facts(NEW, root=True)
         compare("after", before, after)
@@ -633,7 +660,7 @@ def main():
 
         if whole:
             check("after: the app reaches its server, through the proxy", wait_for(lambda: p.online(identity), 120, 3) and p.through_proxy(since), p.through_proxy(since)[-1:])
-            answer = p.call("after", new_program, identity, p.password)
+            answer = p.call("after", Path(f"/Applications/{CALLER}.app/Contents/MacOS/{CALLER}") if SUPPORT else new_program, identity, p.password)
             check("after: the password opens the Mac, and it asks for the two-factor code", answer.startswith("2fa"), answer)
             check("after: the two-factor code lets the caller in", answer == "2fa, then in", answer)
         elif kind == "first-https":
@@ -686,10 +713,16 @@ def main():
 
 def put_app(dmg, name, owner):
     mount = Path(tempfile.mkdtemp())
+    app = f"/Applications/{name}.app"
+    if str(dmg).endswith(".tar.gz"):
+        sh("tar", "-xzf", dmg, "-C", mount)
+        sh("sudo", "ditto", next(mount.rglob(f"{name}.app")), app, timeout=300)
+        sh("sudo", "xattr", "-cr", app)
+        sh("sudo", "chown", "-R", owner, app)
+        return
     code, out = sh("hdiutil", "attach", "-nobrowse", "-readonly", "-mountpoint", mount, dmg)
     if code:
         sys.exit(f"{dmg}: {out}")
-    app = f"/Applications/{name}.app"
     sh("sudo", "rm", "-rf", app)
     sh("sudo", "ditto", mount / f"{name}.app", app, timeout=300)
     sh("hdiutil", "detach", mount, "-force")
@@ -704,16 +737,47 @@ def install_released(p, source):
     time.sleep(20)
     p.quit(OLD)
     folder = source / "src/platform/privileges_scripts"
-    fill = lambda name: (folder / name).read_text(encoding="utf-8-sig").replace("com.carriez.rustdesk", "sk.neode.neodesk").replace("rustdesk", OLD.lower()).replace("RustDesk", OLD)  # noqa: E731
+    fill = lambda name: (folder / name).read_text(encoding="utf-8-sig").replace("com.carriez.rustdesk", "sk.neode.neodesk").replace("rustdesk", OLD_PRODUCT.lower()).replace("RustDesk", OLD_PRODUCT)  # noqa: E731
     code, out = sh("sudo", "osascript", "-e", fill("install.scpt"), fill("daemon.plist"), fill("agent.plist"), p.user)
     p.info("the released app's install", f"exit {code} {out.strip()[-300:]}")
-    sh("launchctl", "load", "-w", AGENT)
+    sh("launchctl", "load", "-w", OLD_AGENT)
     time.sleep(10)
 
 
+def beside(p, check):
+    """An old NeoDesk Desktop, whose app has the name the Support Agent's had
+    in its archive: the Companion doesn't take it for one."""
+    program = Path(f"/Applications/{OLD}.app/Contents/MacOS/{OLD}")
+    put_app(Path(os.environ["OLD_DMG"]), OLD, "root")
+    install_released(p, Path(os.environ["OLD_SRC"]))
+    identity = wait_for(lambda: (found := re.findall(r"^\d{6,}$", sh(program, "--get-id")[1], re.M)) and found[-1], 90) or ""
+    check("before: Desktop has an ID and its service", identity and Path(OLD_DAEMON).exists(), identity)
+    p.set_commands(program)
+    time.sleep(8)
+    before, files = p.facts(OLD), [Path(f).read_bytes() for f in (OLD_DAEMON, OLD_AGENT)]
+    check("before: Desktop has a password and a PIN", before["password"] and before["unlock PIN"], before)
+    put_app(Path(os.environ["NEW_DMG"]), NEW, "root")
+    sh("open", "-a", f"/Applications/{NEW}.app")
+    time.sleep(25)
+    p.stays("person", "at the install: ")
+    install(p, Path(f"/Applications/{NEW}.app/Contents/MacOS/{NEW}"))
+    check("the install notes a new install", p.marked())
+    check("Desktop's app stays in Applications", program.exists())
+    check("its jobs are as before", [Path(f).read_bytes() for f in (OLD_DAEMON, OLD_AGENT) if Path(f).exists()] == files)
+    state = sh("sudo", "launchctl", "print", OLD_SERVICE)[1]
+    check("its service runs", re.search(r"^\s*state = running", state, re.M), state[-300:])
+    after = p.facts(OLD)
+    check("its ID, password and PIN are as before", all(after[n] and after[n] == before[n] for n in ("ID", "device key", "password", "unlock PIN")), {n: (before[n], after[n]) for n in ("ID", "password", "unlock PIN")})
+    other = p.facts(NEW, root=True)
+    check("the Companion has none of Desktop's password and PIN", not other["password"] and not other["unlock PIN"], other)
+    check("and an ID of its own", other["ID"] and other["ID"] != before["ID"], f"{before['ID']} / {other['ID']}")
+    check("Desktop still answers", re.search(rf"^{identity}$", sh(program, "--get-id")[1], re.M))
+
+
 def stop_app(p, app):
-    if Path(AGENT).exists():
-        sh("launchctl", "bootout", f"gui/{p.uid}/{AGENT_JOB}")
+    agent, job = (OLD_AGENT, OLD_AGENT_JOB) if app == OLD else (AGENT, AGENT_JOB)
+    if Path(agent).exists():
+        sh("launchctl", "bootout", f"gui/{p.uid}/{job}")
     sh("osascript", "-e", f'quit app "{app}"')
     time.sleep(4)
     sh("sudo", "pkill", "-f", f"{app}[.]app/Contents/MacOS/{app}")
@@ -721,8 +785,8 @@ def stop_app(p, app):
 
 
 def start_app(p, app, kind):
-    if kind == "update":
-        sh("launchctl", "load", "-w", AGENT)
+    if kind in UPDATES:
+        sh("launchctl", "load", "-w", OLD_AGENT)
     else:
         # What the app's window runs in itself without a service. A window
         # would take the test's call over
