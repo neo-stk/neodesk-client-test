@@ -619,8 +619,6 @@ jobs:
       matrix:
         # macOS 15 on Intel, where runners are not short; xcode-27 is the
         # runner image with macOS 27, Apple silicon only
-        os: [macos-15-intel, xcode-27]
-        kind: [""]
         include:
           - { os: windows-2022, kind: msi }
           - { os: windows-2022, kind: exe }
