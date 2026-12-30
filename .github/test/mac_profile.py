@@ -693,8 +693,13 @@ def main():
         if whole:
             check("after: the app reaches its server, through the proxy", wait_for(lambda: p.online(identity), 120, 3) and p.through_proxy(since), p.through_proxy(since)[-1:])
             answer = p.call("after", Path(f"/Applications/{CALLER}.app/Contents/MacOS/{CALLER}") if SUPPORT else new_program, identity, p.password)
-            check("after: the password opens the Mac, and it asks for the two-factor code", answer.startswith("2fa"), answer)
-            check("after: the two-factor code lets the caller in", answer == "2fa, then in", answer)
+            if SUPPORT:
+                # A Companion takes no password but one its server's console set
+                # (companion_policy.rs): its person is asked
+                check("after: the call reaches the Mac, whose person is asked", "accept your request" in answer, answer)
+            else:
+                check("after: the password opens the Mac, and it asks for the two-factor code", answer.startswith("2fa"), answer)
+                check("after: the two-factor code lets the caller in", answer == "2fa, then in", answer)
         elif kind == "first-https":
             p.only_through_proxy(identity, installed)
         else:
