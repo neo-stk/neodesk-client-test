@@ -584,15 +584,32 @@ def main():
             time.sleep(20)
         identity = wait_for(lambda: (found := re.findall(r"^\d{6,}$", sh(program, "--get-id")[1], re.M)) and found[-1], 90) or ""
         check("before: the app has an ID", identity, sh(program, "--version")[1].strip()[-40:])
-        if not first:
+        # The Support Agent takes no commands under this name, only what a
+        # person sets in its window, which goes into their settings files
+        if not first and not SUPPORT:
             p.set_commands(program)
             time.sleep(5)
         stop_app(p, old_app)
-        if first:
+        if first or SUPPORT:
             p.write_all(old_app)
         p.add_rest(old_app)
         since = int(time.time())
         start_app(p, old_app, kind)
+        if SUPPORT:
+            p.said("before: root's profile of the Support Agent", p.facts(old_app, root=True))
+            if not p.facts(old_app)["password"]:
+                # Its service handed its own empty settings back: both have them
+                p.info("before: the service's settings replaced the person's, now both have them")
+                stop_app(p, old_app)
+                sh("sudo", "launchctl", "bootout", OLD_SERVICE)
+                time.sleep(5)
+                p.write_all(old_app)
+                p.add_rest(old_app)
+                sh("sudo", "mkdir", "-p", p.folder(old_app, True))
+                for part in ("", "2"):
+                    sh("sudo", "cp", p.folder(old_app) / f"{OLD_PRODUCT}{part}.toml", p.folder(old_app, True) / f"{OLD_PRODUCT}{part}.toml")
+                sh("sudo", "launchctl", "bootstrap", "system", OLD_DAEMON)
+                start_app(p, old_app, kind)
         check("before: the app reaches its server, through the proxy", wait_for(lambda: p.registered(identity, since), 120, 3) and p.through_proxy(since), p.through_proxy(since)[-1:])
         before = p.facts(old_app)
         owners = sh("stat", "-f", "%Su", *p.folder(old_app).glob("*.toml"))[1].split()

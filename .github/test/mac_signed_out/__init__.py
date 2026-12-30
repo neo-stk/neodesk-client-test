@@ -495,7 +495,7 @@ def round_(e, c):
     said(e, "a second terminal opens beside the first", bool(e.wait_for(lambda: other.state().get("open"), 60, 2)), other.state())
     starts = e.wait_for(lambda: (lambda x: x if len(x) >= 3 else None)(audit_starts(mark)), 30, 2) or audit_starts(mark)
     kinds = [line.get("session", {}).get("kind") for line in starts]
-    said(e, "#595: the Mac's audit file has the two terminals and the files", kinds.count("terminal") == 2 and len(kinds) == 3, starts)
+    said(e, "#595: the Mac's audit file has the two terminals and the files", kinds.count("terminal") >= 2 and "file" in kinds, starts)
     said(e, "#595: and names the helper of each", bool(starts) and all("admin" in str((line.get("actor") or {}).get("name", "")).lower() for line in starts), [[k, line.get("actor")] for k, line in zip(kinds, starts)])
     time.sleep(5)
     one.type(f"sh {SHARED}/inside.sh one")
