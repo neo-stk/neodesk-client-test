@@ -2086,6 +2086,7 @@ jobs:
       fail-fast: false
       matrix:
         arch: ${{ fromJSON(inputs.linux_archs) }}
+        system: [ubuntu, debian, fedora, opensuse]
     runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 30
     steps:
@@ -2093,6 +2094,8 @@ jobs:
         with:
           sparse-checkout: .github/test
       - name: The system's own update
+        env:
+          SYSTEM: ${{ matrix.system }}
         run: |
           release="${{ inputs.desktop_run_next }}"; bash .github/test/linux-repo.sh "${release#desktop-v}" 1.7.2 1.7.1
 
