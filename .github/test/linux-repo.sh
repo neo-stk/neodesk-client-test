@@ -8,22 +8,23 @@ set -u
 NEW="$1"; shift; out="$(mktemp -d)"; failed=0; pass=0
 deb='export DEBIAN_FRONTEND=noninteractive; apt-get update -qq; apt-get install -y -qq curl ca-certificates; install -d -m 0755 /etc/apt/keyrings; curl -fsSLo /etc/apt/keyrings/neodesk.gpg https://pkg.neode.sk/neodesk.gpg; echo "deb [signed-by=/etc/apt/keyrings/neodesk.gpg] https://pkg.neode.sk/deb stable main" > /etc/apt/sources.list.d/neodesk.list; apt-get update -qq; first() { apt-get install -y -qq "neodesk=$1"; }; update() { apt-get update -qq; apt-get install -y -qq --only-upgrade neodesk; }; have() { dpkg-query -W -f "\${Version}" neodesk; }'
 dnf='curl -fsSLo /etc/yum.repos.d/neodesk.repo https://pkg.neode.sk/rpm/neodesk.repo; first() { dnf install -y -q "neodesk-$1"; }; update() { dnf upgrade -y -q --refresh neodesk; }; have() { rpm -q --qf "%{VERSION}" neodesk; }'
-suse='zypper -n -q install curl; zypper -n -q addrepo https://pkg.neode.sk/suse/neodesk.repo; zypper -n -q --gpg-auto-import-keys refresh; first() { zypper -n -q install "neodesk=$1"; }; update() { zypper -n -q refresh; zypper -n -q update neodesk; }; have() { rpm -q --qf "%{VERSION}" neodesk; }'
+# openSUSE's CDN stalls on ARM packages now and then; its main server doesn't
+suse='sed -i s/cdn.opensuse.org/download.opensuse.org/ /etc/zypp/repos.d/*.repo /etc/zypp/services.d/* 2>/dev/null; zypper -n -q install curl; zypper -n -q addrepo https://pkg.neode.sk/suse/neodesk.repo; zypper -n -q --gpg-auto-import-keys refresh; first() { zypper -n -q install "neodesk=$1"; }; update() { zypper -n -q refresh; zypper -n -q update neodesk; }; have() { rpm -q --qf "%{VERSION}" neodesk; }'
 one() { # system, old version, setup
   local n; n="$(tr ':/' '__' <<<"$1")-$2"; local log="$out/$n" c="repo-${n//[^A-Za-z0-9]/-}"
   # Functions don't reach timeout, so the steps run in shells that read them from a file
   printf '%s\n' "$3" > "$out/$n.setup"; grep -oE '(first|update|have)\(\) \{[^}]*(\{[^}]*\}[^}]*)*\}' "$out/$n.setup" > "$out/$n.functions"
   sed -E 's/(first|update|have)\(\) \{[^}]*(\{[^}]*\}[^}]*)*\};?//g' "$out/$n.setup" > "$out/$n.prepare"
   cat > "$out/$n.sh" <<IN
-step() { local w="\$1"; shift; echo "\$(date -u +%T) step \$w" >&2; timeout -k 5 420 bash -c ". /t/$n.functions; \$*"; local e=\$?; [ \$e -lt 124 ] || echo "HUNG: \$w (exit \$e)" >&2; return \$e; }
+step() { local w="\$1"; shift; echo "\$(date -u +%T) step \$w" >&2; timeout -k 5 \${LIMIT:-420} bash -c ". /t/$n.functions; \$*"; local e=\$?; [ \$e != 124 ] && [ \$e != 137 ] || echo "HUNG: \$w (exit \$e)" >&2; return \$e; }
 step prepare '. /t/$n.prepare'
-step first-install 'first $2'; echo "old=\$(step old-version have)"
+LIMIT=1500 step first-install 'first $2'; echo "old=\$(step old-version have)"
 step set-option 'neodesk --option rename-test-marker kept'; echo "old_id=\$(step old-id 'neodesk --get-id 2>/dev/null' | tail -n1)"
 step update update; echo "update_exit=\$?"; echo "new=\$(step new-version have)"; echo "program=\$(step program 'neodesk --version 2>/dev/null' | tail -n1)"
 echo "new_id=\$(step new-id 'neodesk --get-id 2>/dev/null' | tail -n1)"; echo "marker=\$(step read-option 'neodesk --option rename-test-marker 2>/dev/null' | tail -n1)"
 echo "\$(date -u +%T) step end" >&2
 IN
-  timeout -k 10 1400 docker run --rm --name "$c" -e DEBIAN_FRONTEND=noninteractive -v "$out:/t:ro" "$1" bash "/t/$n.sh" > "$log" 2>&1; docker rm -f "$c" >/dev/null 2>&1
+  timeout -k 10 2700 docker run --rm --name "$c" -e DEBIAN_FRONTEND=noninteractive -v "$out:/t:ro" "$1" bash "/t/$n.sh" > "$log" 2>&1; docker rm -f "$c" >/dev/null 2>&1
   grep -E ' step |^HUNG' "$log" | sed "s/^/$n  /"
 }
 get() { sed -n "s/^$2=//p" "$1" | tail -n 1; }
