@@ -782,6 +782,17 @@ def beside(p, check):
     check("before: Desktop has an ID and its service", identity and Path(OLD_DAEMON).exists(), identity)
     p.set_commands(program)
     time.sleep(8)
+
+    def service_state():
+        """What launchd says about Desktop's service: whether it runs, and how
+        it last ended. 1.5.0 names its program without quotes, so the space in
+        "NeoDesk Client.app" can keep it from starting."""
+        printed = sh("sudo", "launchctl", "print", OLD_SERVICE)[1]
+        found = {k: (re.search(rf"^\s*{k} = (.*)$", printed, re.M) or [None, ""])[1] for k in ("state", "last exit code", "runs")}
+        return found, sh("sudo", "sh", "-c", f"tail -n 2 '/var/log/{OLD.lower()}_service.err'")[1].strip()
+    samples = [service_state() for _ in range(5) if not time.sleep(3)]
+    ran = any(found["state"] == "running" for found, _ in samples)
+    p.info("before: Desktop's service in launchd", samples[-1])
     before, files = p.facts(OLD), [Path(f).read_bytes() for f in (OLD_DAEMON, OLD_AGENT)]
     check("before: Desktop has a password and a PIN", before["password"] and before["unlock PIN"], before)
     put_app(Path(os.environ["NEW_DMG"]), NEW, "root")
@@ -792,8 +803,10 @@ def beside(p, check):
     check("the install notes a new install", p.marked())
     check("Desktop's app stays in Applications", program.exists())
     check("its jobs are as before", [Path(f).read_bytes() for f in (OLD_DAEMON, OLD_AGENT) if Path(f).exists()] == files)
-    state = sh("sudo", "launchctl", "print", OLD_SERVICE)[1]
-    check("its service runs", re.search(r"^\s*state = running", state, re.M), state[-300:])
+    samples = [service_state() for _ in range(5) if not time.sleep(3)]
+    p.info("after: Desktop's service in launchd", samples[-1])
+    check(f"its service {'still runs' if ran else 'is loaded as before; it did not run then either'}",
+          samples[-1][0]["state"] and any(found["state"] == "running" for found, _ in samples) == ran, samples)
     after = p.facts(OLD)
     check("its ID, password and PIN are as before", all(after[n] and after[n] == before[n] for n in ("ID", "device key", "password", "unlock PIN")), {n: (before[n], after[n]) for n in ("ID", "password", "unlock PIN")})
     other = p.facts(NEW, root=True)
