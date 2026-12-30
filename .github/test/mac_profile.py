@@ -39,6 +39,7 @@ Env: OLD_DMG, OLD_SRC, NEW_DMG, SERVER_BIN, KIND, WHO, OUT. Needs PyNaCl.
 """
 
 import base64
+import datetime
 import hashlib
 import hmac
 import json
@@ -125,6 +126,16 @@ def to_toml(table):
         else:
             lines.append(f"{key} = {json.dumps(value)}\n")
     return "".join(lines + tables)
+
+
+def logged_at(line):
+    """When the server wrote the line: 2026/12/27 16:57:12, or since 4.3 as
+    2026-12-30T16:57:12 with its offset after the seconds."""
+    m = re.match(r"(\d{4})[/-](\d\d)[/-](\d\d)[ T](\d\d:\d\d:\d\d)(?:\.\d+)?(Z|[+-]\d\d:?\d\d)?", line)
+    if not m:
+        return 0
+    zone = (m[5] or "").replace("Z", "+00:00")
+    return datetime.datetime.fromisoformat(f"{m[1]}-{m[2]}-{m[3]}T{m[4]}{zone}").timestamp()
 
 
 class Profile:
@@ -230,7 +241,7 @@ class Profile:
         """Whether the server took the app's registration. 1.5.0 connects anew
         every 19 seconds through a proxy and never counts as online."""
         lines = (self.out / "server.log").read_text(errors="replace").splitlines()
-        return any(f"PK registered for {identity} " in line and time.mktime(time.strptime(line[:19], "%Y/%m/%d %H:%M:%S")) >= since for line in lines if line[:2] == "20")
+        return any(f"PK registered for {identity} " in line and logged_at(line) >= since for line in lines if line[:2] == "20")
 
     def through_proxy(self, since, target=f"{SERVER_NAME}:21116"):
         lines = self.proxy_log.read_text().splitlines() if self.proxy_log.exists() else []
