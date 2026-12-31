@@ -79,23 +79,36 @@ def main():
         c, d = s.call("GET", "/api/devices")
         print("devices", c, json.dumps(d)[:2000])
     elif cmd == "approve-all":
-        # Managed mode: a freshly enrolled device waits for approval before it
-        # comes online and fetches rules. Approve every pending device.
+        # Managed mode: a freshly admitted device waits for approval before its
+        # token is valid for the policy API. A Companion installed by its MSI
+        # comes through the registration flow (/api/registrations); a Headless
+        # --enroll through the enrolment flow (/api/enrollment/pending). Approve
+        # whichever shows up. Tolerant: never fails if nothing is pending (the
+        # rollout token may admit it straight away).
         approved = []
-        for _ in range(24):
+        def listing(d, *keys):
+            if isinstance(d, dict):
+                for k in keys:
+                    if isinstance(d.get(k), list):
+                        return d[k]
+            return d if isinstance(d, list) else []
+        for _ in range(30):
+            _, regs = s.call("GET", "/api/registrations")
+            for r in listing(regs, "data", "registrations"):
+                rid = r.get("id") or r.get("device_id")
+                if rid and ("reg:%s" % rid) not in approved:
+                    print("approve registration", rid, s.call("PUT", f"/api/registrations/{rid}/approve", {})[0])
+                    approved.append("reg:%s" % rid)
             _, pend = s.call("GET", "/api/enrollment/pending")
-            data = pend.get("data") if isinstance(pend, dict) else pend
-            for dv in (data or []):
+            for dv in listing(pend, "data", "devices"):
                 i = dv.get("device_id")
-                if i and i not in approved:
-                    code, _ = s.call("POST", f"/api/enrollment/approve/{i}", {})
-                    print("approve", i, code)
-                    approved.append(i)
+                if i and ("enr:%s" % i) not in approved:
+                    print("approve enrolment", i, s.call("POST", f"/api/enrollment/approve/{i}", {})[0])
+                    approved.append("enr:%s" % i)
             if approved:
                 return
             time.sleep(5)
-        print("NO pending enrollment to approve", file=sys.stderr)
-        sys.exit(1)
+        print("nothing pending to approve (device may be auto-admitted)")
     elif cmd == "first-id":
         # The reports endpoint lists every visible (joined) device, even before
         # it has reported on a rule, so it finds the Companion's id after join.
