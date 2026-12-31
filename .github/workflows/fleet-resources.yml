@@ -1,0 +1,121 @@
+# For a release, started by hand: what the console sets up on a computer (DNS
+# servers, printers, a network drive on a free letter, on Linux DNS servers and
+# a proxy) is applied, goes with an uninstall, stays over an update, and a
+# removal that fails is tried again by the app's timer. The builds come from
+# runs of the client's release workflows at client_ref; README.md says how to
+# start them. No secrets.
+name: Fleet resources
+run-name: "Fleet resources of ${{ inputs.client_ref }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      client_ref:
+        description: "The client's branch, commit or tag to check. Its builds have to be there (README.md). A published release (desktop-v1.9.0) is checked with its own packages, without the update"
+        default: main
+      server_ref:
+        description: "NeoDesk server release the apps join"
+        default: v4.3.7
+      kinds:
+        description: "What to check: msi exe headless (Windows), deb (Headless on Linux)"
+        default: "msi exe headless deb"
+      actions:
+        description: "Cases on Windows: uninstall update retry"
+        default: "uninstall update retry"
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  SRC: neo-stk/neodesk-client
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: .github/test
+      - id: plan
+        env:
+          CLIENT_REF: ${{ inputs.client_ref }}
+          KINDS: ${{ inputs.kinds }}
+          ACTIONS: ${{ inputs.actions }}
+        run: python3 .github/test/fleet_plan.py
+
+  check:
+    needs: plan
+    name: ${{ matrix.kind }} ${{ matrix.action }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: ${{ matrix.os }}
+    # The longest, retry, waits ten minutes for the app's timer
+    timeout-minutes: 18
+    env:
+      KIND: ${{ matrix.kind }}
+      ACTION: ${{ matrix.action }}
+      PYTHONUNBUFFERED: "1"
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: .github/test
+      - name: Fetch the builds and the server
+        shell: bash
+        env:
+          OLD_BUILD: ${{ matrix.old }}
+          NEW_BUILD: ${{ matrix.new }}
+          SERVER_REF: ${{ inputs.server_ref }}
+        run: |
+          set -euo pipefail
+          case "$KIND" in
+            headless) artifact=neodesk-headless-windows-x86_64 asset='neodesk-headless-*-windows-x86_64.zip' ;;
+            deb) artifact=neodesk-headless-linux-x86_64 asset='neodesk-headless_*_amd64.deb' ;;
+            *) artifact=neodesk-windows-installers-x86_64 asset="neodesk-*-windows-x86_64.$KIND" ;;
+          esac
+          get() { # <run or release> <folder>
+            case "$1" in
+              desktop-v*) gh release download "$1" -R "$SRC" -D "$2" -p "$asset" ;;
+              *) gh run download "$1" -R "$SRC" -n "$artifact" -D "$2" ;;
+            esac
+          }
+          get "$OLD_BUILD" old
+          if [ -n "$NEW_BUILD" ]; then get "$NEW_BUILD" new; fi
+          server=${{ runner.os == 'Windows' && 'neodesk-server-windows-amd64.exe' || 'neodesk-server-linux-amd64' }}
+          gh release download "$SERVER_REF" -R neodeskapp/neodesk -D server -p "$server"
+          chmod +x "server/$server"
+          echo "SERVER_EXE=$(cd server && { pwd -W 2>/dev/null || pwd; })/$server" >> "$GITHUB_ENV"
+          bash .github/test/published-releases.sh block
+      - name: Windows
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          OLD: ${{ github.workspace }}\old
+          NEW: ${{ github.workspace }}\new
+          OUT: ${{ github.workspace }}\out
+        run: python .github/test/fleet_windows.py
+      - name: Linux
+        if: runner.os == 'Linux'
+        env:
+          OLD: ${{ github.workspace }}/old
+          OUT: ${{ github.workspace }}/out
+        run: |
+          code=0
+          sudo -E python3 .github/test/fleet_linux.py || code=$?
+          sudo chown -R "$USER" out
+          exit $code
+      - if: always()
+        shell: bash
+        run: bash .github/test/published-releases.sh allow
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.kind }}-${{ matrix.action }}
+          path: out

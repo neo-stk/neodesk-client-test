@@ -9,6 +9,7 @@ apps against a real NeoDesk server. It holds no source of the apps. What a run n
 |---|---|
 | `rename-e2e.yml` | Every test of the harness. The input `jobs` picks which ones run |
 | `windows-service.yml` | The Windows installer, its service, updates that are cut off, and the app's windows |
+| `fleet-resources.yml` | For a release: what the console sets up on a computer is applied, goes with an uninstall, stays over an update, and a failed removal is tried again |
 | `mac-launch.yml` | Downloads a released macOS app as a browser does, installs it and starts it |
 
 The scripts are in `.github/test`.
@@ -20,6 +21,19 @@ Build the apps in `neodesk-client` first, without publishing, and pass the numbe
 ```sh
 gh workflow run rename-e2e.yml -R neo-stk/neodesk-client-test \
   -f desktop_run=<run id> -f companion_run=<run id> -f jobs="windows linux"
+```
+
+`fleet-resources.yml` takes a branch, tag or commit of the client and finds its builds itself. The update needs two
+builds of the same commit. The two Desktop runs differ in `release`, or the second would end the first; with one
+platform neither publishes anything:
+
+```sh
+for release in false true; do
+  gh workflow run neodesk-desktop-release.yml -R neo-stk/neodesk-client --ref main -f platforms=windows-x86_64 -f release=$release
+done
+for n in 1 2; do gh workflow run neodesk-headless.yml -R neo-stk/neodesk-client --ref main -f version=1.8.1-dev.$n; done
+# once all four are done; when main has moved on since, pass the commit they built
+gh workflow run fleet-resources.yml -R neo-stk/neodesk-client-test -f client_ref=main
 ```
 
 Everything here is public, also the logs and artifacts of the runs: no real servers, secrets or customer data.
