@@ -55,6 +55,7 @@ def test():
     check("applied: the proxy, for a sign-in and for apt", applied["sign-in"] == applied["apt"] == f"http://{PROXY}", str(applied))
     check("applied: the console says so for each", all_applied(console, org), f"{[(r['name'], r.get('applied')) for r in listed(console, org)]} {server_record(device)}")
     resolves("set up by the console")
+    (OUT / "resolver.txt").write_text("\n\n".join(run(c)[1] for c in (["resolvectl", "status"], ["resolvectl", "query", "--cache=no", "example.com"], ["dig", "+tries=1", "example.com"], ["cat", "/etc/systemd/resolved.conf.d/neodesk-fleet.conf"])))
     log = run(["journalctl", "-u", "neodesk", "--no-pager"])[1].replace(token, "<token>")
     (OUT / "service.log").write_text(log)
 
