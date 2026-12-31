@@ -41,7 +41,13 @@ jobs:
           mkdir -p /c/t/out /c/t/enroll
           cp -r .github/test/enroll /c/t/
           gh run download "${{ inputs.headless_run }}" -R neo-stk/neodesk-client -n neodesk-headless-windows-x86_64 -D /c/t/win
-          find /c/t/win -name 'neodesk.exe' -o -name 'install.ps1' | sed 's/^/headless: /'
+      - name: Unpack the Headless zip
+        shell: pwsh
+        run: |
+          Get-ChildItem C:\t\win -Filter *.zip | ForEach-Object { Expand-Archive $_.FullName -DestinationPath C:\t\win -Force }
+          $ps1 = Get-ChildItem C:\t\win -Recurse -Filter install.ps1 | Select-Object -First 1
+          if (-not $ps1) { throw 'no install.ps1 after unpacking the artifact' }
+          Write-Host "install.ps1 at $($ps1.FullName)"
       - name: Install WSL2 Ubuntu
         shell: pwsh
         run: |
