@@ -25,17 +25,33 @@ def state():
             "files": [str(f) for f in FILES if f.exists()]}
 
 
-def resolves(label):
+def asked():
+    """DNS packets that left the computer so far: to the console's servers,
+    and to any other one."""
+    rows = [line.split() for line in run(["iptables", "-nvxL", "OUTPUT"])[1].splitlines() if "dpt:53" in line]
+    console = sum(int(r[0]) for r in rows if any(ip in r for ip in CONSOLE_DNS))
+    return console, sum(int(r[0]) for r in rows) - 2 * console
+
+
+def resolves(label, by_console):
+    """A name resolves, and the servers asked for it are the right ones: only
+    the console's, or none of them. resolvectl names the network card an
+    answer came in on, not the server, so the packets are counted."""
+    was = asked()
     run(["resolvectl", "flush-caches"])
     answer = wait_for(lambda: (lambda r: r[0] == 0 and r[1])(run(["resolvectl", "query", "--cache=no", "example.com"], 60)), 20)
-    check(f"{label}: a name resolves", answer, str(answer or run(["resolvectl", "query", "example.com"], 60)[1])[:200])
+    console, other = (now - then for now, then in zip(asked(), was))
+    right = console > 0 and other == 0 if by_console else console == 0 and other > 0
+    check(f"{label}: a name resolves, asked of {'the console' if by_console else 'the computer'}'s DNS servers", bool(answer) and right, f"packets to the console's {console}, to others {other}; {' '.join(str(answer).split())[:120]}")
 
 
 def test():
     before = state()
     say("STATE", "before the app", str(before))
     check("nothing of the console's is there", not before["files"] and CONSOLE_DNS[0] not in before["dns"], str(before))
-    resolves("before the app")
+    for to in ([], *(["-d", ip] for ip in CONSOLE_DNS)):
+        run(["iptables", "-I", "OUTPUT", "!", "-o", "lo", "-p", "udp", *to, "--dport", "53"])
+    resolves("before the app", False)
     console, key = start_server(APP)
     deb = next(Path(os.environ["OLD"]).rglob("neodesk-headless_*_amd64.deb"))
     # The runner's own package lists name packages that are gone by now
@@ -54,8 +70,7 @@ def test():
     check("applied: the DNS servers", applied["dns"] == CONSOLE_DNS, str(applied["dns"]))
     check("applied: the proxy, for a sign-in and for apt", applied["sign-in"] == applied["apt"] == f"http://{PROXY}", str(applied))
     check("applied: the console says so for each", all_applied(console, org), f"{[(r['name'], r.get('applied')) for r in listed(console, org)]} {server_record(device)}")
-    resolves("set up by the console")
-    (OUT / "resolver.txt").write_text("\n\n".join(run(c)[1] for c in (["resolvectl", "status"], ["resolvectl", "query", "--cache=no", "example.com"], ["dig", "+tries=1", "example.com"], ["cat", "/etc/systemd/resolved.conf.d/neodesk-fleet.conf"])))
+    resolves("set up by the console", True)
     log = run(["journalctl", "-u", "neodesk", "--no-pager"])[1].replace(token, "<token>")
     (OUT / "service.log").write_text(log)
 
@@ -67,7 +82,7 @@ def test():
     check("uninstall: the computer has its own DNS servers back", after["dns"] == before["dns"], f"{after['dns']} before {before['dns']}")
     check("uninstall: the proxy is gone, for a sign-in and for apt", (after["sign-in"], after["apt"]) == (before["sign-in"], before["apt"]), str(after))
     check("uninstall: no file of it stays", not after["files"], str(after["files"]))
-    resolves("after the uninstall")
+    resolves("after the uninstall", False)
 
 
 finish(test)
