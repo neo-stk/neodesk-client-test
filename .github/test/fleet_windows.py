@@ -258,13 +258,15 @@ def retry(main, applied, console, org, device):
     """Without the print spooler a printer can't be taken away. It runs again
     right after that, and only the app's timer is left to try once more: the
     server doesn't send a list again that failed."""
+    before = server_record(device)
     ps("Set-Service Spooler -StartupType Disabled; Stop-Service Spooler -Force")
     number = next(r["id"] for r in listed(console, org) if r["name"] == TCP)
     status, _ = console("DELETE", f"/api/panel/fleet/resources/{org}/{number}")
     check("retry: the console takes the printer off its list", status in (200, 204), f"HTTP {status}")
-    failed = wait_for(lambda: server_record(device)["status"] == "failed", 150)
+    # The answer to this list, not to the one before
+    failed = wait_for(lambda: (lambda r: r["status"] == "failed" and r["command"] != before["command"])(server_record(device)), 150)
     sent = server_record(device)
-    check("retry: the first removal fails, and the server knows", failed, str(sent))
+    check("retry: the first removal fails, and the server knows", failed, f"{sent}, before {before['command']} {before['status']}")
     ps("Set-Service Spooler -StartupType Automatic; Start-Service Spooler")
     still = state()
     began = time.monotonic()

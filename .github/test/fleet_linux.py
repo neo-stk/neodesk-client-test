@@ -38,6 +38,8 @@ def test():
     resolves("before the app")
     console, key = start_server(APP)
     deb = next(Path(os.environ["OLD"]).rglob("neodesk-headless_*_amd64.deb"))
+    # The runner's own package lists name packages that are gone by now
+    run(["apt-get", "update"])
     code, out = run(["apt-get", "install", "-y", deb.resolve()], 300)
     active = lambda: run(["systemctl", "is-active", "neodesk"])[1]
     check("the package is installed and its service runs", wait_for(lambda: active() == "active", 60) and code == 0, f"exit {code} {out[-300:] if code else ''}, service {active()}")
