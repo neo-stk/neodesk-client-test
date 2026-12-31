@@ -92,6 +92,9 @@ def call(m,p,b=None,csrf=None):
 _,d=call('GET','/api/auth/login-page');csrf=d.get('csrf_token') or d.get('csrfToken')
 call('POST','/api/auth/login',{'username':'admin','password':pw},csrf)
 _,d=call('GET','/api/console/bootstrap');csrf=d.get('csrf_token') or d.get('csrfToken')
+# Open enrolment: the rollout token admits the computer straight away, so its
+# device token is valid for the policy API without a separate approval.
+print('enrolment mode', call('PUT','/api/settings/enrollment',{'mode':'open','require_approval':False},csrf)[0])
 # A rollout token admits many computers to the server (console companion.md).
 c,d=call('POST','/api/panel/tokens',{'name':'dlp-rollout','max_uses':10},csrf)
 def find(x):
