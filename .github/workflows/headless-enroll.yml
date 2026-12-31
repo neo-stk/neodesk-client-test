@@ -1,0 +1,78 @@
+# Throwaway: #1565 `neodesk --enroll` proof on Windows. Branch
+# test/1565-enroll-win only. The NeoDesk stack (AIO image) runs in WSL2 with a
+# TLS front in open enrolment mode; the Headless build of the branch installs as
+# the SYSTEM service, and `install.ps1 -Enroll` is run for three cases:
+# untrusted certificate, a timeout that prints the service's log folder, and an
+# admitted enrolment with an active device token. Proves the command reads the
+# service's own outcome over the IPC across the admin/SYSTEM boundary.
+name: Headless enroll proof
+run-name: "#1565 --enroll, Windows"
+on:
+  workflow_dispatch:
+    inputs:
+      headless_run:
+        description: "test-build.yml run with the Windows Headless artifact"
+        required: true
+        type: string
+      image:
+        description: "AIO server image tag"
+        required: true
+        type: string
+        default: "ghcr.io/neo-stk/neodesk:dev"
+permissions:
+  contents: read
+  actions: read
+  packages: read
+env:
+  GH_TOKEN: ${{ github.token }}
+jobs:
+  proof:
+    name: Windows enroll
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: .github/test
+      - name: Fetch the Headless build
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /c/t/out /c/t/enroll
+          cp -r .github/test/enroll /c/t/
+          gh run download "${{ inputs.headless_run }}" -R neo-stk/neodesk-client -n neodesk-headless-windows-x86_64 -D /c/t/win
+          find /c/t/win -name 'neodesk.exe' -o -name 'install.ps1' | sed 's/^/headless: /'
+      - name: Install WSL2 Ubuntu
+        shell: pwsh
+        run: |
+          Set-Content $env:USERPROFILE\.wslconfig "[wsl2]`nguiApplications=false`nmemory=8GB`nlocalhostForwarding=true"
+          curl.exe -sSfL --retry 3 -o u.wsl https://releases.ubuntu.com/24.04/ubuntu-24.04.3-wsl-amd64.wsl
+          if ((Get-FileHash u.wsl).Hash -ne 'c74833a55e525b1e99e1541509c566bb3e32bdb53bf27ea3347174364a57f47c') { throw 'unexpected Ubuntu image' }
+          wsl --import u C:\u u.wsl --version 2
+          wsl -d u -u root -- sh -c 'printf "[boot]\nsystemd=false\n" > /etc/wsl.conf'
+          wsl --terminate u
+          Get-ChildItem C:\t\enroll\*.sh | ForEach-Object { [IO.File]::WriteAllText($_.FullName, [IO.File]::ReadAllText($_.FullName).Replace("`r", '')) }
+      - name: Server up in WSL2 (AIO stack + TLS front, open mode)
+        shell: pwsh
+        run: |
+          wsl -d u -u root -- env IMAGE='${{ inputs.image }}' GH_TOKEN='${{ github.token }}' bash /mnt/c/t/enroll/server.sh
+          if (-not (Test-Path C:\t\enroll\server-ready)) { throw 'server did not come up' }
+      - name: Enroll cases (untrusted, timeout+log folder, admitted)
+        shell: pwsh
+        run: pwsh -File C:\t\enroll\win-enroll.ps1
+      - name: The admitted device fetched its policy
+        shell: pwsh
+        run: |
+          $log = wsl -d u -u root -- bash -c 'docker logs nd1565-srv 2>&1 | grep -E "device-policy|devices/register" | tail -20'
+          $log
+          if ($log -notmatch 'device-policy') { throw 'no device-policy fetch in the server log' }
+      - name: Results
+        if: always()
+        shell: bash
+        run: |
+          wsl -d u -u root -- bash -c 'docker logs --tail 80 nd1565-srv 2>&1' > /c/t/out/server.log 2>&1 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: enroll-win-results
+          path: C:\t\out
