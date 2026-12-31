@@ -78,6 +78,24 @@ def main():
     elif cmd == "devices":
         c, d = s.call("GET", "/api/devices")
         print("devices", c, json.dumps(d)[:2000])
+    elif cmd == "approve-all":
+        # Managed mode: a freshly enrolled device waits for approval before it
+        # comes online and fetches rules. Approve every pending device.
+        approved = []
+        for _ in range(24):
+            _, pend = s.call("GET", "/api/enrollment/pending")
+            data = pend.get("data") if isinstance(pend, dict) else pend
+            for dv in (data or []):
+                i = dv.get("device_id")
+                if i and i not in approved:
+                    code, _ = s.call("POST", f"/api/enrollment/approve/{i}", {})
+                    print("approve", i, code)
+                    approved.append(i)
+            if approved:
+                return
+            time.sleep(5)
+        print("NO pending enrollment to approve", file=sys.stderr)
+        sys.exit(1)
     elif cmd == "first-id":
         # The reports endpoint lists every visible (joined) device, even before
         # it has reported on a rule, so it finds the Companion's id after join.

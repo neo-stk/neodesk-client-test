@@ -61,6 +61,15 @@ jobs:
       - name: Install the Companion managed (MSI as administrator)
         shell: pwsh
         run: pwsh -File C:\t\dlp\win-setup.ps1
+      - name: Approve the managed enrolment
+        shell: pwsh
+        run: |
+          # Managed mode: the admin install enrolls the device pending approval.
+          wsl -d u -u root -- python3 /mnt/c/t/dlp/policy.py approve-all
+          # Nudge the service to reconnect now that it is approved.
+          Restart-Service -Name 'neodesk*' -ErrorAction SilentlyContinue
+          Get-Service -Name 'neodesk*' | ForEach-Object { "$($_.Name): $($_.Status)" }
+          Start-Sleep 20
       - name: Fetch path — the device joins and gets a USB/drives rule
         shell: pwsh
         run: |
