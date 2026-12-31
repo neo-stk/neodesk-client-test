@@ -69,9 +69,11 @@ jobs:
       - name: The admitted device fetched its policy
         shell: pwsh
         run: |
-          $log = wsl -d u -u root -- bash -c 'docker logs nd1565-srv 2>&1 | grep -E "device-policy|devices/register" | tail -20'
-          $log
-          if ($log -notmatch 'device-policy') { throw 'no device-policy fetch in the server log' }
+          Start-Sleep -Seconds 5
+          $log = (wsl -d u -u root -- bash -c 'docker logs nd1565-srv 2>&1 | grep "device-policy" | tail -10') -join "`n"
+          Write-Host $log
+          if ($log -notmatch 'device-policy 200') { throw 'no successful device-policy fetch in the server log' }
+          Write-Host '[win] the admitted device fetched its policy (200)'
       - name: Results
         if: always()
         shell: bash
