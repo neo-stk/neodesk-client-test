@@ -39,7 +39,8 @@ def servers():
 def install(key, token):
     """The package with a server that the installer fixes. The service waits
     until the file is there."""
-    deb = next(p for p in Path(os.environ["OLD"]).rglob("neodesk-*.deb") if "headless" not in p.name)
+    # The artifact's folder has the file's name
+    deb = next(p for p in Path(os.environ["OLD"]).rglob("neodesk-*.deb") if p.is_file())
     run(["systemctl", "mask", "--runtime", "neodesk"])
     code, out = run(["apt-get", "install", "-y", deb.resolve()], 600)
     need("the package is installed, and its service hasn't started", code == 0 and active() != "active", f"exit {code} {out[-300:] if code else ''}, service {active()}")
