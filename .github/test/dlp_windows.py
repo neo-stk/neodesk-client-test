@@ -19,8 +19,16 @@ DATA = Path(os.environ["ProgramData"]) / DESKTOP
 KEPT = DATA / "dataprotection/neodesk-dataprotection.json"
 
 
+def ps(script):
+    return run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script])[1]
+
+
 def service():
-    return run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", f"(Get-Service -Name '{DESKTOP}' -ErrorAction SilentlyContinue).Status"])[1]
+    return ps(f"(Get-Service -Name '{DESKTOP}' -ErrorAction SilentlyContinue).Status")
+
+
+def start_again():
+    ps(f"Restart-Service -Name '{DESKTOP}' -Force")
 
 
 def cli(*args):
@@ -52,7 +60,7 @@ def test():
         password = dlp.device_password()
         code, out = cli("--password", password)
         need("the computer has a password", code == 0, f"exit {code} {out[-300:]}")
-        dlp.has_the_policy(console, device, KEPT)
+        dlp.has_the_policy(console, device, KEPT, start_again)
         dlp.through_the_browser(device, password, Path.home())
     finally:
         logs()

@@ -57,7 +57,7 @@ def test():
         password = dlp.device_password()
         code, out = sudo_neodesk("--password", password)
         need("the computer has a password", code == 0, f"exit {code} {out[-300:]}")
-        dlp.has_the_policy(console, device, KEPT)
+        dlp.has_the_policy(console, device, KEPT, lambda: run(["systemctl", "restart", "neodesk"]))
         dlp.through_the_browser(device, password, HOME)
     finally:
         logs()

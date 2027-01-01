@@ -36,6 +36,7 @@ import json
 import os
 import sys
 import time
+import zipfile
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
@@ -96,6 +97,21 @@ def events(page):
         return []
 
 
+def until(page, look, seconds):
+    """What look() gives once it gives something. Waits with the page, since
+    Playwright hands over downloads only while it runs."""
+    end = time.time() + seconds
+    while not (got := look()) and time.time() < end:
+        page.wait_for_timeout(500)
+    return got
+
+
+def transfer(page, name):
+    """The newest line of the sheet's transfers for this file or folder."""
+    rows = page.locator(".ft-transfer-row", has=page.locator(f'.ft-transfer-name[title^="{name}"]'))
+    return " ".join(rows.last.inner_text().split()) if rows.count() else ""
+
+
 def make_upload_files(work, blocked_name, ok_names):
     files = {}
     (work / blocked_name).write_text("MZ blocked payload\n", encoding="utf-8")
@@ -122,7 +138,7 @@ with sync_playwright() as p:
         ignore_https_errors=os.environ.get("DLP_IGNORE_HTTPS") == "1")
     page = context.new_page()
     downloads = []
-    page.on("download", lambda d: downloads.append(d.suggested_filename))
+    page.on("download", downloads.append)
     try:
         page.goto(f"{console}/remote", wait_until="networkidle", timeout=60000)
         if "/login" not in page.url:
@@ -153,14 +169,9 @@ with sync_playwright() as p:
             field = page.locator('input[type="password"]:visible')
             if device_password and not typed_password and field.count() > 0:
                 field.first.fill(device_password)
-                # The password screen has a Connect button; Enter does not submit it.
-                try:
-                    page.get_by_role("button", name="Connect").first.click(timeout=3000)
-                except Exception:  # noqa: BLE001
-                    try:
-                        field.first.press("Enter")
-                    except Exception:  # noqa: BLE001
-                        pass
+                # The form's own button: the "+" beside the tabs is called
+                # Connect to another device, and comes first on the page
+                page.locator("form", has=field).locator('button[type="submit"]').first.click(timeout=5000)
                 typed_password = True
                 time.sleep(4)
             if page.locator(".ft-local-file-input").count() > 0:
@@ -184,8 +195,9 @@ with sync_playwright() as p:
         if not result["files_opened"]:
             raise RuntimeError("file sheet never opened (the device refused the session or has no screen)")
 
+        check("the sheet lists the computer's files", until(page, lambda: page.locator(".ft-remote-list .ft-row").count(), 60))
+
         # Uploads: blocked file first, middle, last.
-        blocked_name_base = f"blocked_{TAG}{BLOCKED_EXT}"
         orderings = {
             "first": [f"blocked_{TAG}_a{BLOCKED_EXT}", f"ok_{TAG}_a1.txt", f"ok_{TAG}_a2.txt"],
             "middle": [f"ok_{TAG}_b1.txt", f"blocked_{TAG}_b{BLOCKED_EXT}", f"ok_{TAG}_b2.txt"],
@@ -202,13 +214,16 @@ with sync_playwright() as p:
                 page.locator(".ft-local-file-input").set_input_files(paths)
             except Exception as err:  # noqa: BLE001
                 result["notes"].append(f"upload {where}: {err!r}"[:200])
-            time.sleep(9)
+            # The refusal too, or the blocked file could still be on its way
+            refusal = until(page, lambda: "data protection" in (row := transfer(page, blocked)) and row, 45)
+            until(page, lambda: all(n in remote_text(page) for n in oks), 45)
             after = remote_text(page)
             oks_arrived = all(n in after for n in oks)
             blocked_absent = blocked not in after
             result["uploads"].append({"blocked_at": where, "oks_arrived": oks_arrived, "blocked_absent": blocked_absent})
             check(f"upload, blocked {where}: allowed files arrive", oks_arrived)
             check(f"upload, blocked {where}: blocked file kept out", blocked_absent)
+            check(f"upload, blocked {where}: the sheet names the policy as the reason", refusal, transfer(page, blocked))
         shot(page, "3-after-uploads")
 
         # Download one allowed remote file.
@@ -218,10 +233,10 @@ with sync_playwright() as p:
                 page.locator(".ft-remote-list").get_by_text(REMOTE_FILE, exact=False).first.click(timeout=8000)
                 time.sleep(0.6)
                 page.locator(".ft-remote-download").first.click(timeout=8000)
-                time.sleep(5)
+                until(page, lambda: downloads, 45)
             except Exception as err:  # noqa: BLE001
                 result["notes"].append(f"download file: {err!r}"[:200])
-            got = next((d for d in downloads if REMOTE_FILE.split("/")[-1] in d), None)
+            got = next((d.suggested_filename for d in downloads if REMOTE_FILE.split("/")[-1] in d.suggested_filename), None)
             result["download_file"] = got
             check("allowed remote file downloads", got is not None, got)
             shot(page, "4-download-file")
@@ -234,35 +249,43 @@ with sync_playwright() as p:
                 row.click(button="right", timeout=8000)
                 time.sleep(1)
                 page.get_by_text("Download folder", exact=False).first.click(timeout=6000)
-                time.sleep(18)
+                until(page, lambda: downloads and "left out" in transfer(page, REMOTE_FOLDER).lower(), 60)
             except Exception as err:  # noqa: BLE001
                 result["notes"].append(f"download folder: {err!r}"[:200])
-            body = ""
-            try:
-                body = " ".join(page.locator(".file-transfer-modal").inner_text().split())
-            except Exception:  # noqa: BLE001
-                pass
-            zip_got = next((d for d in downloads if d.endswith(".zip")), None)
-            left_out = "left out" in body.lower()
-            result["download_folder"] = {"zip": zip_got, "left_out_shown": left_out, "sheet": body[:300]}
+            line = transfer(page, REMOTE_FOLDER)
+            got = next((d for d in downloads if d.suggested_filename.endswith(".zip")), None)
+            inside = []
+            if got:
+                with zipfile.ZipFile(got.path()) as z:
+                    inside = [n for n in z.namelist() if not n.endswith("/")]
+            zip_got = got and got.suggested_filename
+            left_out = "left out" in line.lower() and BLOCKED_EXT in line
+            result["download_folder"] = {"zip": zip_got, "files": inside, "left_out_shown": left_out, "sheet": line[:300]}
             check("remote folder downloads as a zip", zip_got is not None, zip_got)
-            check("the sheet names the left-out file", left_out, body[:200])
+            check("the zip holds the allowed files and not the blocked one", inside and not any(n.endswith(BLOCKED_EXT) for n in inside), inside)
+            check("the sheet names the left-out file", left_out, line)
             shot(page, "5-download-folder")
 
         # The events the device reported for this run.
-        time.sleep(3)
-        fresh = [e for e in events(page) if e.get("id", 0) > max_before
-                 and e.get("event_type") == "file_transfer_blocked"]
+        def blocked_events():
+            return [e for e in events(page) if e.get("id", 0) > max_before
+                    and e.get("event_type") == "file_transfer_blocked"]
+
+        # One for each upload, and one for the folder
+        until(page, lambda: len(blocked_events()) >= len(orderings) + bool(REMOTE_FOLDER), 60)
+        fresh = blocked_events()
         result["block_events"] = [
             {"policy_name": e.get("policy_name"), "direction": (e.get("details") or {}).get("direction"),
              "files": (e.get("details") or {}).get("files")}
             for e in fresh
         ]
-        uploaded_blocked = any(
-            f"blocked_{TAG}" in "".join((e.get("details") or {}).get("files") or []) for e in fresh
-        )
+        named = {d: [f for e in fresh if (e.get("details") or {}).get("direction") == d
+                     for f in (e["details"].get("files") or [])] for d in ("incoming", "outgoing")}
+        sent = [n for names in orderings.values() for n in names if n.endswith(BLOCKED_EXT)]
         result["policy_named"] = bool(POLICY) and all(e.get("policy_name") == POLICY for e in fresh) and len(fresh) > 0
-        check("a block event was recorded for the upload", uploaded_blocked)
+        check("a block event was recorded for each upload", sorted(named["incoming"]) == sorted(sent), named["incoming"])
+        if REMOTE_FOLDER:
+            check("a block event was recorded for the folder", any(f.endswith(BLOCKED_EXT) for f in named["outgoing"]), named["outgoing"])
         check("the block events name the policy", result["policy_named"], POLICY)
 
         result["ok"] = all(c["pass"] for c in result["checks"])

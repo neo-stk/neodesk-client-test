@@ -55,14 +55,19 @@ def files_at(home):
     return [folder, *files]
 
 
-def has_the_policy(console, device, kept):
-    """The computer fetched the policy, keeps it and says that it applies it."""
+def has_the_policy(console, device, kept, start_again):
+    """The computer fetched the policy, keeps it and says that it applies it.
+    On Windows its first try comes too early, and the next one after five
+    minutes (neo-stk/neodesk-client#662), so the app is started again then."""
     def report():
         _, answer = console("GET", "/api/dataguard/reports")
         types = next((d.get("types") or [] for d in answer.get("devices") or [] if d["device_id"] == device), [])
         return next((t for t in types if t["policy_type"] == "file_transfer"), None)
 
-    said = wait_for(report, 120) or {}
+    if not wait_for(report, 45):
+        say("INFO", "the computer has no rules yet, so the app is started again", "neo-stk/neodesk-client#662")
+        start_again()
+    said = wait_for(report, 90) or {}
     need("the computer says that it applies the file rules, all of them", said.get("supported") is True and not said.get("partial"), json.dumps(said))
     need("the computer keeps the policy", kept.exists() and POLICY in kept.read_text(encoding="utf-8"), str(kept))
 
@@ -83,6 +88,8 @@ def through_the_browser(device, password, home):
     for one in report["checks"]:
         check(f"browser: {one['name']}", one["pass"], one["detail"])
     check("the browser's checks ran to their end", code == 0 and report["ok"], f"exit {code}, {len(report['checks'])} checks")
+    inside = sorted(Path(name).name for name in (report["download_folder"] or {}).get("files", []))
+    check("in the zip: every allowed file of the folder, and nothing else", inside == FOLDER_FILES, str(inside))
     there = sorted(p.name for p in home.iterdir() if p.name.startswith(("ok_v", "blocked_v")))
     check("on the computer: the six allowed files are in the folder, and nothing of the blocked ones",
           len(there) == 6 and all(name.startswith("ok_v") and name.endswith(".txt") for name in there), str(there))
