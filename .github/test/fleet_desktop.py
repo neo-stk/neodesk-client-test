@@ -2,8 +2,8 @@
 """What the console sets up on a Linux computer with NeoDesk Desktop while a
 person is signed in: DNS servers and a proxy. The app runs as the person, so the
 background service sets them up, once its key is approved. They go with the
-package, and come back after a reinstall that kept the settings. Every check
-reads the system itself. Runs as root.
+package, come back after a reinstall that kept the settings, stay over an update
+and go when the computer leaves its server. Every check reads the system itself. Runs as root.
 
 Env: ACTION invite (an administrator joins with a link) or installer (the
 server is in /etc/neodesk/neodesk-install.txt before the first start); OLD the
@@ -37,12 +37,15 @@ def servers():
     return [line for line in run(["ps", "-eo", "user:20,args"])[1].splitlines() if line.startswith(PERSON) and "neodesk --server" in line]
 
 
+def package():
+    # The artifact's folder has the file's name
+    return next(p for p in Path(os.environ["OLD"]).rglob("neodesk-*.deb") if p.is_file()).resolve()
+
+
 def install(console, key, when):
     """The package, and the server that manages the computer."""
-    # The artifact's folder has the file's name
-    deb = next(p for p in Path(os.environ["OLD"]).rglob("neodesk-*.deb") if p.is_file())
     run(["systemctl", "mask", "--runtime", "neodesk"])
-    code, out = run(["apt-get", "install", "-y", deb.resolve()], 600)
+    code, out = run(["apt-get", "install", "-y", package()], 600)
     need(f"{when}: the package is installed", code == 0, f"exit {code} {out[-300:]}")
     if ACTION == "installer":
         FILE.parent.mkdir(mode=0o755, exist_ok=True)
@@ -122,6 +125,22 @@ def test():
         check("again: it is the same computer", get_id() == device, f"{get_id()} before {device}")
         approve(console, device, "again")
         applied(console, org, device, "again")
+
+        # Over itself, which the package takes for an update
+        code, out = run(["apt-get", "install", "-y", "--reinstall", package()], 600)
+        up = wait_for(lambda: active() == "active" and servers(), 90)
+        looks = []
+        for _ in range(8):
+            looks.append(linux_state())
+            time.sleep(8)
+        has = looks[0]
+        check("update: the DNS servers and the proxy stay, in every look for a minute", code == 0 and up and has["dns"] == CONSOLE_DNS and all(look == has for look in looks), f"exit {code} {looks[0]} {looks[-1]}")
+
+        code, out = sudo_neodesk("--leave-server")
+        # The service waits a minute, in case the settings are only changing
+        wait_for(lambda: linux_state() == before, 150, 4)
+        after = linux_state()
+        check("--leave-server: without a server that is allowed the DNS servers and the proxy go", code == 0 and after == before, f"exit {code} {after} {out[-200:]}")
     finally:
         logs()
 
