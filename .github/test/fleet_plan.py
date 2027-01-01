@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""The jobs of fleet-resources.yml, security-chip.yml and server-allowed.yml,
-with the builds each one takes: from runs of the client's release workflows at
+"""The jobs of fleet-resources.yml, security-chip.yml, server-allowed.yml and
+data-protection.yml, with the builds each one takes: from runs of the client's release workflows at
 the commit of CLIENT_REF, or the packages of a published release
 (desktop-v1.9.0). An update needs two builds of the commit; a published release
 has one, so its update jobs are left out. The kind "windows" takes the Companion's build too, which a

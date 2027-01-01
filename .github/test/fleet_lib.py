@@ -99,6 +99,7 @@ def start_server(app):
     log = open(OUT / "server.log", "ab")
     subprocess.Popen([os.environ["SERVER_EXE"], "-db", "db.sqlite3", "-key-file", "id_ed25519", "-relay-servers", "127.0.0.1"],
                      cwd=folder, env=env, stdout=log, stderr=log, stdin=subprocess.DEVNULL)
+    (WORK / "admin-password").write_text(password, encoding="utf-8")
     assert wait_for(lambda: answers(API + "/api/health") and answers(WEB + "/api/auth/login-page"), 90, 1), "the server did not start"
     return Console(password), (folder / "id_ed25519.pub").read_text().strip()
 
