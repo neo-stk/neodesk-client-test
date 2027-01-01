@@ -1467,6 +1467,7 @@ jobs:
   #   {"look":["macos-15-intel","macos-15","macos-26"]}
   #   {"round":[{"os":"macos-15-intel","who":"another"}]}
   # who signs in at the end is another account or the same as the sessions';
+  # shell-role tries an account with the shell permission alone instead;
   # nobody only asks a released app at the login window.
   mac-signed-out-look:
     if: contains(inputs.jobs, 'mac-signed-out') && fromJSON(inputs.console_matrix).look[0]

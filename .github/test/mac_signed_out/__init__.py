@@ -8,7 +8,9 @@ E2E_MODE=round  the whole of it: a server, the Companion with its service, an
                 organization that switched it on. Then the runner's account is
                 signed out, a terminal and the files are opened from the
                 console, and somebody signs in again: another account, or with
-                E2E_WHO=same the one the sessions ran as.
+                E2E_WHO=same the one the sessions ran as. E2E_WHO=shell-role
+                is a shorter one: an account with the shell permission alone
+                and the files.
 
 Signing out ends GitHub's runner, so the job starts this as a daemon
 (mac_as_daemon.py), which goes on.
@@ -24,6 +26,7 @@ import random
 import re
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -514,6 +517,78 @@ def round_(e, c):
     two.close()
     said(e, "what the app and the service wrote", None, log_lines(e))
     said(e, "the server's audit log", None, c.json("GET", "/api/settings/audit?limit=60")[1])
+
+
+ROLE = "ndshellonly"
+
+
+def shell_role(e, c):
+    """An account with Open a shell on devices alone: the server hears from
+    the service whether somebody is signed in, and the account opens the files
+    only while nobody is (neo-stk/neodesk-client#672)."""
+    import mac_root
+    if not build(e):
+        return
+    accounts(e)
+    sh(f"sudo -u {OPS} touch /Users/{OPS}/nd-e2e-file-of-ops.txt", root=True)
+    device_id = mac_root.install(e, c, "a")
+    if not device_id:
+        return
+    code, out = e.run(["sudo", str(e.MAC_BIN), "--install-service", "server=127.0.0.1", f"key={e.server_key()}", f"api={e.API}", "--shell-user", OPS], 400)
+    e.check("a: root lets the server manage the Mac and names the account", code == 0, f"exit {code} {out.strip()[-300:]}")
+    mac_root.approve(e, c, "a", device_id)
+    if not e.check("a: the service works for its server", bool(mac_root.capable(e, device_id, "root_channel_v1", 300)), mac_root.root_says(e, "root channel")[-5:]):
+        return
+    org = e.device_org("a", device_id)
+    status, answer = e.api_json("PUT", f"/api/org/{org}/policy/security", {"allow_shell_signed_out": True})
+    e.check("p: the organization switches it on", status == 200, f"HTTP {status} {str(answer)[:200]}")
+    file = e.WORK / "shell-only-password"
+    file.write_text(f"Nd-{random.randrange(10**15, 10**16)}!c3", encoding="utf-8")
+    status, answer = c.json("POST", "/api/panel/roles", {"label": "Shell only", "description": "", "permissions": ["device.view", "device.shell"]})
+    found = re.search(r"custom_[a-z0-9_]+", json.dumps(answer))
+    e.check("p: a role with the shell permission alone", status in (200, 201) and bool(found), f"HTTP {status} {str(answer)[:200]}")
+    status, answer = c.json("POST", "/api/users", {"username": ROLE, "password": file.read_text(encoding="utf-8"), "role": found.group(0) if found else ""})
+    e.check("p: an account with it", status == 200, f"HTTP {status} {str(answer)[:200]}")
+
+    def nobody():
+        return c.json("GET", f"/api/devices/{device_id}/shell")[1].get("nobody_signed_in") is True
+
+    def ask():
+        """What the server refuses files (1) and a terminal (5) with"""
+        done = subprocess.run([sys.executable, str(HERE.parent / "bridge_ask.py"), e.CONSOLE, ROLE, str(file), device_id, "1", "5"], capture_output=True, text=True, timeout=90)
+        try:
+            return json.loads(done.stdout)
+        except ValueError:
+            return {"failed": done.stderr[-600:]}
+
+    def turns(to, seconds):
+        t0 = time.time()
+        return bool(e.wait_for(lambda: nobody() is to, seconds, 1)), round(time.time() - t0, 1)
+    asked = ask()
+    said(e, "while somebody is signed in the files are refused and the terminal isn't", "shell account" in asked.get("1", "") and asked.get("5") == "" and not nobody(), asked)
+    if not sign_out(e):
+        return
+    came, after = turns(True, 120)
+    said(e, "the server hears that the last one left", came, {"seconds": after, "service": mac_root.root_says(e, "root channel")[-5:]})
+    e.wait_for(lambda: sh(AT_WINDOW, root=True)[1] and e.online(device_id, 10), 120, 3)
+    came, after = turns(True, 60)
+    asked = ask()
+    said(e, "the files are open at the login window", came and asked.get("1") == "" and asked.get("5") == "", asked)
+    both = Terminal(e, device_id, "r1-files", "files", seconds=120, user=ROLE, password_file=file)
+    listed = e.wait_for(lambda: "nd-e2e-file-of-ops" in both.state().get("text", ""), 70, 2)
+    said(e, "the account sees the shell account's files", bool(listed), {"state": both.state(), "helper": of_ops()})
+    # Nobody can sign in on a runner. The console's owner is what the app goes
+    # by, so the person gets it back without a session
+    sh("chown $(id -u runner) /dev/console", root=True)
+    came, after = turns(False, 60)
+    asked = ask()
+    said(e, "the server hears that somebody has the screen", came, {"seconds": after})
+    said(e, "the files are refused again", "shell account" in asked.get("1", ""), asked)
+    said(e, "the open session ended", bool(e.wait_for(lambda: both.state().get("over"), 20, 1)), both.close())
+    sh("chown root /dev/console", root=True)
+    came, after = turns(True, 60)
+    said(e, "and that the screen is free again", came, {"seconds": after})
+    said(e, "what the app and the service wrote", None, log_lines(e) + mac_root.root_says(e, "root channel")[-20:])
 
 
 def desktop_of(name):
