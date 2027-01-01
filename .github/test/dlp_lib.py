@@ -57,7 +57,7 @@ def files_at(home):
 
 def has_the_policy(console, device, kept, start_again):
     """The computer fetched the policy, keeps it and says that it applies it.
-    On Windows its first try comes too early, and the next one after five
+    On Windows its first try can come too early, and the next one after five
     minutes (neo-stk/neodesk-client#662), so the app is started again then."""
     def report():
         _, answer = console("GET", "/api/dataguard/reports")
