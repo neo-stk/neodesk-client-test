@@ -151,12 +151,13 @@ def refusals(e, c, folder, device_id):
     refused(e, device_id, "refused-permission", account, "nobody signed in, an account without the terminal permission",
             r"can.t open a shell on this device", user=OPERATOR, password_file=file)
     # The page stops that account by itself. Without the page's own check the
-    # server ends the request, and the page only sees that nothing came back.
+    # server ends the request and says so (before server 4.3.8 the page only saw
+    # that nothing came back).
     # The server's line for it doesn't name the permission, so the account
     # gets just that one afterwards, and its terminal opens
     since = e.server_log_size()
     refused(e, device_id, "refused-permission-asked", account, "nobody signed in, the same account asking past the page",
-            r"rendezvous timeout", user=OPERATOR, password_file=file, ask_anyway=True)
+            r"can.t connect to|rendezvous timeout", user=OPERATOR, password_file=file, ask_anyway=True)
     e.check("t: the server ended that request", e.server_log_has("cause=scope-mismatch", since))
     status, answer = c.json("POST", "/api/panel/role-permissions", {"role": "operator", "permission": "device.shell", "granted": True})
     e.check("t: the account's role gets the terminal permission", status == 200, f"HTTP {status} {json.dumps(answer)[:200]}")

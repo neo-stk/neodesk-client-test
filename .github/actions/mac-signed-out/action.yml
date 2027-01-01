@@ -10,7 +10,7 @@ inputs:
     description: The runner's name, for the artifact's
     required: true
   who:
-    description: "round: who signs in at the end, another account or the same as the sessions'; nobody only asks a released app (companion-run companion-v*) at the login window"
+    description: "round: who signs in at the end, another account or the same as the sessions'; shell-role tries an account with the shell permission alone instead; nobody only asks a released app (companion-run companion-v*) at the login window"
     default: another
   source-repo:
     description: The repository of the app
