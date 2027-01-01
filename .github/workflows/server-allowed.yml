@@ -82,7 +82,12 @@ jobs:
             get "$BUILD" 'neodesk-[0-9]*-x86_64.deb' 'neodesk-[0-9]*-linux-x86_64.deb' old
           fi
           server=${{ runner.os == 'Windows' && 'neodesk-server-windows-amd64.exe' || 'neodesk-server-linux-amd64' }}
-          gh release download "$SERVER_REF" -R neodeskapp/neodesk -D server -p "$server"
+          # The dev release is gone for a moment while a new build takes its place
+          for try in 1 2 3 4 5 6 7; do
+            gh release download "$SERVER_REF" -R neodeskapp/neodesk -D server -p "$server" --clobber && break
+            [ $try -lt 7 ] || exit 1
+            sleep 20
+          done
           chmod +x "server/$server"
           echo "SERVER_EXE=$(cd server && { pwd -W 2>/dev/null || pwd; })/$server" >> "$GITHUB_ENV"
           bash .github/test/published-releases.sh block
