@@ -10,6 +10,7 @@ apps against a real NeoDesk server. It holds no source of the apps. What a run n
 | `rename-e2e.yml` | Every test of the harness. The input `jobs` picks which ones run |
 | `windows-service.yml` | The Windows installer, its service, updates that are cut off, and the app's windows |
 | `fleet-resources.yml` | For a release: what the console sets up on a computer is applied, goes with an uninstall, stays over an update, and a failed removal is tried again |
+| `security-chip.yml` | For a release: a computer proves its security chip, another chip, a copy and a computer without one are told apart, and "Check now" leaves a verified computer alone |
 | `mac-launch.yml` | Downloads a released macOS app as a browser does, installs it and starts it |
 
 The scripts are in `.github/test`.
@@ -34,6 +35,12 @@ done
 for n in 1 2; do gh workflow run neodesk-headless.yml -R neo-stk/neodesk-client --ref main -f version=1.8.1-dev.$n; done
 # once all four are done; when main has moved on since, pass the commit they built
 gh workflow run fleet-resources.yml -R neo-stk/neodesk-client-test -f client_ref=main
+```
+
+`security-chip.yml` finds its builds the same way and needs one of each. It takes a server of 4.3.8 or newer:
+
+```sh
+gh workflow run security-chip.yml -R neo-stk/neodesk-client-test -f client_ref=main -f server_ref=dev
 ```
 
 Everything here is public, also the logs and artifacts of the runs: no real servers, secrets or customer data.

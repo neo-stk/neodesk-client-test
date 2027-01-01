@@ -1,0 +1,120 @@
+# For a release, started by hand: the app proves the computer's security chip
+# (TPM) to the server, and the console says so. Another chip, a copy of the
+# computer and a computer without a chip are told apart, and "Check now" leaves
+# a verified computer alone. The chips are virtual: a software TPM behind the
+# kernel's device on Linux, a Hyper-V guest's TPM on Windows. The builds come
+# from runs of the client's release workflows at client_ref; README.md says how
+# to start them. No secrets.
+name: Security chip
+run-name: "Security chip with ${{ inputs.client_ref }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      client_ref:
+        description: "The client's branch, commit or tag to check. Its builds have to be there (README.md). A published release (desktop-v1.9.0) is checked with its own packages"
+        default: main
+      server_ref:
+        description: "NeoDesk server release the apps join, 4.3.8 or newer. dev is the build of its main branch"
+        default: dev
+      kinds:
+        description: "What to check: exe headless (Windows), deb (Headless on Linux)"
+        default: "exe headless deb"
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  SRC: neo-stk/neodesk-client
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: .github/test
+      - id: plan
+        env:
+          CLIENT_REF: ${{ inputs.client_ref }}
+          KINDS: ${{ inputs.kinds }}
+          ACTIONS: chip
+        run: python3 .github/test/fleet_plan.py
+
+  check:
+    needs: plan
+    name: ${{ matrix.kind }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 18
+    env:
+      KIND: ${{ matrix.kind }}
+      PYTHONUNBUFFERED: "1"
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: .github/test
+      - name: Fetch the build, the server and what the chip needs
+        shell: bash
+        env:
+          BUILD: ${{ matrix.old }}
+          SERVER_REF: ${{ inputs.server_ref }}
+          # Windows Server 2022, evaluation
+          ISO_URL: https://software-static.download.prss.microsoft.com/sg/download/888969d5-f34g-4e03-ac9d-1f9786c66749/SERVER_EVAL_x64FRE_en-us.iso
+        run: |
+          set -euo pipefail
+          case "$KIND" in
+            headless) artifact=neodesk-headless-windows-x86_64 asset='neodesk-headless-*-windows-x86_64.zip' ;;
+            deb) artifact=neodesk-headless-linux-x86_64 asset='neodesk-headless_*_amd64.deb' ;;
+            *) artifact=neodesk-windows-installers-x86_64 asset="neodesk-*-windows-x86_64.$KIND" ;;
+          esac
+          if [ "$RUNNER_OS" = Windows ]; then
+            curl -fsSL --retry 3 -o windows.iso -w 'ISO: %{size_download} bytes in %{time_total} s\n' "$ISO_URL" & chip=$!
+          else
+            { sudo apt-get update -qq; sudo apt-get install -y -qq swtpm; modinfo tpm_vtpm_proxy >/dev/null 2>&1 || sudo apt-get install -y -qq "linux-modules-extra-$(uname -r)"; } >/dev/null & chip=$!
+          fi
+          case "$BUILD" in
+            desktop-v*) gh release download "$BUILD" -R "$SRC" -D old -p "$asset" ;;
+            *) gh run download "$BUILD" -R "$SRC" -n "$artifact" -D old ;;
+          esac
+          server=${{ runner.os == 'Windows' && 'neodesk-server-windows-amd64.exe' || 'neodesk-server-linux-amd64' }}
+          gh release download "$SERVER_REF" -R neodeskapp/neodesk -D server -p "$server"
+          chmod +x "server/$server"
+          echo "SERVER_EXE=$(cd server && { pwd -W 2>/dev/null || pwd; })/$server" >> "$GITHUB_ENV"
+          wait $chip
+          bash .github/test/published-releases.sh block
+      - name: Windows
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          OLD: ${{ github.workspace }}\old
+          OUT: ${{ github.workspace }}\out
+          ISO: ${{ github.workspace }}\windows.iso
+        run: python .github/test/chip_windows.py
+      - name: Linux
+        if: runner.os == 'Linux'
+        env:
+          OLD: ${{ github.workspace }}/old
+          OUT: ${{ github.workspace }}/out
+        run: |
+          code=0
+          sudo -E python3 .github/test/chip_linux.py || code=$?
+          sudo chown -R "$USER" out
+          exit $code
+      - if: always()
+        shell: bash
+        run: bash .github/test/published-releases.sh allow
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.kind }}-chip
+          path: out
