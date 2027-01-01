@@ -247,13 +247,13 @@ def questions(console, device):
     import ctypes
 
     groups = console.json("GET", "/api/mesh/groups")[1]["groups"]
-    if "ask_desktop" not in groups[0]:
+    if "ask_person" not in groups[0]:
         record("INFO", "this server asks nobody", "")
         return
     user32 = ctypes.windll.user32
 
     def switches(on):
-        console.call("POST", "/api/mesh/groups", {"groups": [dict(g, ask_desktop=on, ask_terminal=on, ask_files=on) for g in groups]})
+        console.call("POST", "/api/mesh/groups", {"groups": [dict(g, ask_person=on) for g in groups]})
 
     def box():
         return user32.FindWindowW(None, "NeoDesk")
@@ -270,6 +270,17 @@ def questions(console, device):
 
         user32.EnumChildWindows(ctypes.c_void_p(window), kind(one), None)
         return " | ".join(w for w in out if w)
+
+    def click(window, button):
+        """On the button, through the desktop that was open before the group asked:
+        the agent's box belongs to the system and takes no input from this program"""
+        edges = (ctypes.c_long * 4)()
+        user32.GetWindowRect(ctypes.c_void_p(user32.GetDlgItem(ctypes.c_void_p(window), button)), edges)
+        x, y = (edges[0] + edges[2]) // 2, (edges[1] + edges[3]) // 2
+        record("INFO", "the click", f"{x},{y}")
+        for pressed in (0, 2, 4):  # move, left down, left up
+            helper.ws.send_binary(bytes([0, 2, 0, 10, 0, pressed, x >> 8, x & 255, y >> 8, y & 255]))
+            time.sleep(0.15)
 
     def states(relay):
         return [m["state"] for m in map(message, relay.frames) if m.get("type") == "ask"]
@@ -288,22 +299,27 @@ def questions(console, device):
             others = [f for f in relay.frames if f not in (b"c", b"cr") and message(f).get("type") != "ask"]
             check(f"nothing of the computer comes before the answer: {name}", not others, others[:2])
             if button and window:
-                sent = user32.PostMessageW(ctypes.c_void_p(window), 0x0111, button, 0)
-                record("INFO", f"the answer given: {name}", f"{sent} error {ctypes.GetLastError()}")
+                click(window, button)
             got = wait_for(lambda: [s for s in states(relay) if s != "waiting"], 45, 0.2)
             check(f"the answer reaches the console: {name}", got == [want], f"{got} {relay.ended}")
-            more = wait_for(lambda: [f for f in relay.frames if f not in (b"c", b"cr") and message(f).get("type") != "ask"], 15, 0.2)
+            more = wait_for(lambda: [f for f in relay.frames if f not in (b"c", b"cr") and message(f).get("type") != "ask" and f], 5, 0.2)
             check(f"the session {'opens' if want == 'allowed' else 'stays shut'}: {name}", bool(more) == (want == "allowed"), str(more)[:200])
             relay.close()
             time.sleep(1)
         except Exception as e:
             check(f"the question: {name}", False, repr(e))
 
+    helper = Relay(console, device, "desktop")
+    helper.start("2")
+    time.sleep(3)
     switches(True)
-    asked("desktop", "2", 7, "refused")
-    asked("desktop", "2", 6, "allowed")
+    for _ in range(3):
+        asked("desktop", "2", 7, "refused")
+    asked("files", "5", 7, "refused")
     asked("terminal", "1", 6, "allowed")
-    asked("files", "5", None, "timeout")
+    asked("desktop", "2", 6, "allowed")
+    asked("desktop", "2", None, "timeout")
+    helper.close()
     # Nobody at the unlocked screen: what does the agent do on a locked one?
     record("INFO", "lock", user32.LockWorkStation())
     time.sleep(4)
