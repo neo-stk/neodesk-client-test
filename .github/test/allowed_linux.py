@@ -85,7 +85,7 @@ def test():
         log.gets_nothing("another start")
 
         leave()
-        log.may_get("--leave-server with the installer's server", WITHDRAWN, "command_line", "neo-stk/neodesk-client#658")
+        log.gets("--leave-server with the installer's server", device, WITHDRAWN, "command_line")
         code, out = sudo_neodesk("--allow-server")
         check("--allow-server allows the server", code == 0 and key in out, f"exit {code} {out[-300:]}")
         log.gets("--allow-server", device, ALLOWED, "command_line")
