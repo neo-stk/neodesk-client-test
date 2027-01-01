@@ -9,6 +9,10 @@ from pathlib import Path
 OUT, WORK = Path(os.environ["OUT"]), Path(os.environ["RUNNER_TEMP"]) / "fleet-resources"
 API, WEB = "http://127.0.0.1:21114", "http://127.0.0.1:3375"
 CONSOLE_DNS = ["8.8.8.8", "9.9.9.9"]
+# The kinds the app sets up on Linux, and where
+PROXY = "10.99.1.3:3128"
+LINUX_RESOURCES = [{"name": "Office DNS", "type": "dns", "address": ", ".join(CONSOLE_DNS)}, {"name": "Office proxy", "type": "proxy", "address": PROXY}]
+FILES = [Path("/etc/systemd/resolved.conf.d/neodesk-fleet.conf"), Path("/etc/profile.d/neodesk-proxy.sh"), Path("/etc/apt/apt.conf.d/95neodesk-proxy")]
 FAILED = []
 OUT.mkdir(parents=True, exist_ok=True)
 WORK.mkdir(parents=True, exist_ok=True)
@@ -166,6 +170,16 @@ def usb_follows(since):
     held = wait_for(usb_blocked, since + FIRST_RULES - time.monotonic())
     took = time.monotonic() - since
     check(f"USB drives are blocked within {FIRST_RULES} seconds after joining", bool(held) and took <= FIRST_RULES, f"looked for {took:.0f} s")
+
+
+def linux_state():
+    """The computer's own DNS servers beside those of its network cards, the
+    proxy a new sign-in and apt get, and the files that say so."""
+    dns = run(["resolvectl", "dns"])[1].splitlines()
+    return {"dns": next((line.split(":", 1)[1].split() for line in dns if line.startswith("Global")), []),
+            "sign-in": run(["env", "-i", "sh", "-lc", "echo $https_proxy"])[1],
+            "apt": run(["apt-config", "dump", "--format", "%v%n", "Acquire::http::Proxy"])[1],
+            "files": [str(f) for f in FILES if f.exists()]}
 
 
 def rules_of(folder):

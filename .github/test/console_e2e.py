@@ -150,6 +150,8 @@ mac-root           the Companion on macOS, whose background service the
                    own, a file and a program others can change are refused
 mac-root-wazuh     the Wazuh agent there (neo-stk/neodesk#949), with a
                    manager in an Ubuntu VM: an Intel runner only
+mac-root-resources the console's DNS servers and proxy there
+                   (neo-stk/neodesk-client#646)
 mac-root-response  isolation, lock and message there (neo-stk/neodesk#977)
                    (all three: mac_root.py; companion_run is any run that
                    built the generic Companion for the runner's Mac)
@@ -5154,7 +5156,7 @@ def mac_move():
 # The installed Companion on macOS and Linux reads its rules only from an
 # HTTPS server: these parts give the server's API port a certificate from a
 # test CA the machine trusts (Linux and macOS system trust).
-TLS_PARTS = ("mac-rules-https", "linux-rules-https", "mac-root", "mac-root-wazuh", "mac-root-response", "mac-signed-out")
+TLS_PARTS = ("mac-rules-https", "linux-rules-https", "mac-root", "mac-root-wazuh", "mac-root-resources", "mac-root-response", "mac-signed-out")
 API_TLS_DIR = WORK / "api-tls"
 TLS_CONTEXT = None
 
@@ -8596,7 +8598,7 @@ def win_response(c, device_id):
 
 
 # Parts with one app and no release import: mac_root.py and audit_hosts.py
-HOST_PARTS = ("mac-copy", "mac-root", "mac-root-wazuh", "mac-root-response", "mac-audit", "linux-desktop-audit", "mac-signed-out")
+HOST_PARTS = ("mac-copy", "mac-root", "mac-root-wazuh", "mac-root-resources", "mac-root-response", "mac-audit", "linux-desktop-audit", "mac-signed-out")
 
 
 def console_tls():

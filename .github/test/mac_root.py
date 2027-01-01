@@ -968,6 +968,114 @@ def audit_on(e, c, prefix):
     e.info(f"{prefix}: --option nd-audit-file Y", e.mac_app("--option", "nd-audit-file", "Y"))
 
 
+class Forward(http.server.BaseHTTPRequestHandler):
+    """A proxy that works, since the app itself may go through it."""
+
+    def log_message(self, *args):
+        pass
+
+    def do_CONNECT(self):
+        host, _, port = self.path.rpartition(":")
+        try:
+            there_ = socket.create_connection((host, int(port)), 20)
+        except OSError:
+            return self.send_error(502)
+        self.send_response(200)
+        self.end_headers()
+
+        def pump(a, b):
+            try:
+                while data := a.recv(65536):
+                    b.sendall(data)
+            except OSError:
+                pass
+            finally:
+                for end in (a, b):
+                    try:
+                        end.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+
+        other = threading.Thread(target=pump, args=(there_, self.connection), daemon=True)
+        other.start()
+        pump(self.connection, there_)
+        other.join(5)
+        self.close_connection = True
+
+    def relay(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0)) or None
+        headers = {k: v for k, v in self.headers.items() if k.lower() not in ("host", "connection", "proxy-connection", "content-length")}
+        request = urllib.request.Request(self.path, body, headers, method=self.command)
+        try:
+            with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=30) as r:
+                status, kind, answer = r.status, r.headers.get("Content-Type", ""), r.read()
+        except urllib.error.HTTPError as err:
+            status, kind, answer = err.code, err.headers.get("Content-Type", ""), err.read()
+        except OSError:
+            return self.send_error(502)
+        self.send_response(status)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(answer)))
+        self.end_headers()
+        self.wfile.write(answer)
+
+    do_GET = do_POST = do_PUT = do_DELETE = relay
+
+
+def network(e):
+    """DNS servers and both web proxies of every network service, as macOS says."""
+    services = [line for line in e.run(["networksetup", "-listallnetworkservices"], 30)[1].splitlines()[1:] if line and not line.startswith("*")]
+
+    def proxy(kind, service):
+        said = dict(line.split(": ", 1) for line in e.run(["networksetup", kind, service], 30)[1].splitlines() if ": " in line)
+        return f"{said.get('Server', '')}:{said.get('Port', '')}" if said.get("Enabled") == "Yes" else "off"
+
+    return {s: {"dns": [ip for ip in e.run(["networksetup", "-getdnsservers", s], 30)[1].split() if re.fullmatch(r"[0-9a-fA-F.:]+", ip) and not ip.isalpha()],
+                "web": proxy("-getwebproxy", s), "secure": proxy("-getsecurewebproxy", s)} for s in services}
+
+
+def resources(e, c, device_id):
+    """neo-stk/neodesk-client#646: the service sets up the console's resources
+    for a Mac whose person is signed in. Of the five kinds a Mac takes the DNS
+    servers and the proxy, and says so for the others."""
+    prefix = "f"
+    proxy = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Forward)
+    threading.Thread(target=proxy.serve_forever, daemon=True).start()
+    address = f"127.0.0.1:{proxy.server_address[1]}"
+    before = network(e)
+    e.info(f"{prefix}: the Mac's own network settings", json.dumps(before))
+    org = e.device_org(prefix, device_id)
+    if not org:
+        return
+    wanted = {"dns": "8.8.8.8, 9.9.9.9", "proxy": address, "printer": "10.99.1.2", "network_drive": "\\\\10.99.1.2\\share", "vpn": "10.99.1.4"}
+    for kind, target in wanted.items():
+        status, answer = e.api_json("POST", f"/api/fleet/resources/{org}", {"name": f"E2E {kind}", "type": kind, "address": target, "scope": "org"})
+        e.check(f"{prefix}: the console takes the resource {kind}", status in (200, 201), f"HTTP {status} {str(answer)[:200]}")
+
+    def listed():
+        return {r["type"]: r for r in e.api_json("GET", f"/api/fleet/resources/{org}")[1].get("resources") or []}
+
+    def has(now):
+        # A second card can come up during the run: one service is enough
+        return any(s["dns"] == ["8.8.8.8", "9.9.9.9"] and s["web"] == s["secure"] == address for s in now.values())
+
+    began = time.time()
+    answered = lambda: (lambda r: r.get("dns", {}).get("applied") == 1 and r.get("vpn", {}).get("unsupported") == 1)(listed())  # noqa: E731
+    # The server looks at a computer's resources every five minutes
+    e.wait_for(lambda: answered() and has(network(e)), 420, 5)
+    now, rows = network(e), listed()
+    e.info(f"{prefix}: seconds until they were set up", f"{time.time() - began:.0f}")
+    e.check(f"{prefix}: the console's DNS servers and proxy are set, with the person signed in", has(now), json.dumps(now))
+    for kind in wanted:
+        counts = {n: rows.get(kind, {}).get(n) or 0 for n in ("devices", "applied", "unsupported", "waiting")}
+        works = kind in ("dns", "proxy")
+        e.check(f"{prefix}: the console says that the Mac {'has' if works else 'can not have'} the {kind}", counts == {"devices": 1, "applied": int(works), "unsupported": int(not works), "waiting": 0}, counts)
+    e.info(f"{prefix}: the service's lines", root_says(e, "root channel|fleet")[-6:])
+    uninstalled(e, prefix)
+    after = e.wait_for(lambda: (lambda n: n if not any(s["dns"] == ["8.8.8.8", "9.9.9.9"] or address in (s["web"], s["secure"]) for s in n.values()) else None)(network(e)), 30, 3)
+    e.check(f"{prefix}: with the service they go, and the Mac has its own again", bool(after) and all(after.get(s) == was for s, was in before.items()), f"{json.dumps(after or network(e))} before {json.dumps(before)}")
+
+
 def main_part(e, c, part):
     prefix = "a"
     device_id = None
@@ -989,7 +1097,10 @@ def main_part(e, c, part):
     approve(e, c, prefix, device_id)
     if not e.check(f"{prefix}: the service works for its server", bool(capable(e, device_id, "root_channel_v1", 300)), root_says(e, "root channel")[-5:]):
         return stopped(e, prefix)
-    if part == "mac-root-wazuh":
+    if part == "mac-root-resources":
+        with e.section("f: the console's DNS servers and proxy on macOS (neo-stk/neodesk-client#646)"):
+            resources(e, c, device_id)
+    elif part == "mac-root-wazuh":
         with e.section("w: the Wazuh agent on macOS (neo-stk/neodesk#949)"):
             wazuh(e, c, device_id, address, manager)
     else:
