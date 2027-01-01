@@ -3,12 +3,16 @@ verification page is told about a computer and its security chip.
 """
 import json
 import re
+import time
 
 from fleet_lib import check, say, wait_for
 
 # The app proves its chip when its service starts, and within 40 seconds of a
 # "Check now". Without the server's word it would look only after five minutes.
 SOON = 100
+# The first proof comes a few seconds after joining. It once took five minutes
+# when the app was faster than its own registration (neo-stk/neodesk-client#656)
+FIRST_PROOF = 60
 
 
 def need(name, ok, detail=""):
@@ -73,11 +77,14 @@ def without_chip(console, org, device):
     check("no chip, but one is required: it is marked", row.get("chip_required") is True, brief(row))
 
 
-def verified(console, org, device):
-    """The computer proves its chip. Returns the chip's fingerprint."""
+def verified(console, org, device, since):
+    """The computer proves its chip for the first time, soon after `since`, when
+    it joined or got the chip. Returns the chip's fingerprint."""
     switches(console, org, True, True)
-    row = reaches(console, device, "verified", 150)
+    row = reaches(console, device, "verified", since + FIRST_PROOF - time.monotonic())
+    took = time.monotonic() - since
     check("chip: the computer is verified", row.get("status") == "verified" and row.get("chip_kind") == "tpm", brief(row))
+    check(f"chip: the first proof came within {FIRST_PROOF} seconds", row.get("status") == "verified" and took <= FIRST_PROOF, f"looked for {took:.0f} s")
     need("chip: it has a fingerprint", bool(re.fullmatch(r"[0-9a-f]{16}", row.get("chip_hash", ""))), brief(row))
     check("chip, and one is required: it is not marked", row and not row.get("chip_required"), brief(row))
     check("chip: the server lets sessions through", not refused(console, device))
