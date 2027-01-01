@@ -11,7 +11,7 @@ the folders with the packages; those of fleet_lib.py.
 import hashlib, json, os, re, shutil, socket, subprocess, sys, time, winreg, zipfile
 from pathlib import Path
 
-from fleet_lib import CONSOLE_DNS, FIRST_RULES, OUT, POLICY, WORK, all_applied, block_executables, check, device_token, finish, listed, rules_of, run, say, server_record, set_up, start_server, wait_for
+from fleet_lib import CONSOLE_DNS, FIRST_RULES, OUT, POLICY, WORK, all_applied, block_executables, block_usb, check, device_token, finish, listed, rules_of, run, say, server_record, set_up, start_server, usb_blocked, usb_follows, wait_for
 
 KIND, ACTION = os.environ["KIND"], os.environ["ACTION"]
 # Desktop is given the API over HTTPS, as a real server has it
@@ -224,6 +224,7 @@ def join(console, key):
         # A plain http link joins only at the server with this key
         code, out = cli("--join", invite["link"], "--key", key, "--api", invite.get("api_server") or APP)
     check("the computer joins the server", code == 0, f"exit {code} {out[-300:]}")
+    usb_follows(time.monotonic())
     return wait_for(lambda: (re.findall(r"^\d{6,}$", cli("--get-id")[1], re.M) or [""])[0], 60)
 
 
@@ -252,6 +253,7 @@ def remove_and_look(main, before):
     check("uninstall: the printer at an address and its port are gone", TCP not in after["printers"] and not after["ports"], f"{after['printers']} {after['ports']}")
     check("uninstall: the network drive is gone", not after["drives"], str(after["drives"]))
     check("uninstall: the computer's own printer stays", "Hall printer" in after["printers"], str(after["printers"]))
+    check("uninstall: USB drives are allowed again", not usb_blocked())
     check("uninstall: no data protection rules, no events and no folder of theirs", not rules_of(DATA), str(rules_of(DATA)))
     say("INFO", "what stays in the app's folder", str(sorted(p.name for p in DATA.iterdir()) if DATA.exists() else "no folder"))
     if keeps_data():
@@ -318,6 +320,8 @@ def test():
     resolves("before the app", OWN_DNS)
     console, key = start_server(APP)
     block_executables(console)
+    block_usb(console)
+    check("USB drives are allowed before the computer joins", not usb_blocked())
     code, out = install("OLD")
     check("the app is installed and its service runs", wait_for(lambda: service() == "Running" and EXE.exists(), 90), f"exit {code} {out[-200:]}, service {service()}")
     say("INFO", "installed", f"{cli('--version')[1][-60:]} {sha()}")
