@@ -71,9 +71,8 @@ def companion(console, key, log):
     ps(f"Restart-Service -Name '{COMPANION}' -Force")
     wait_for(lambda: service(COMPANION) == "Running", 60)
     log.gets_nothing("another start")
-    logs()
-    code, _ = run(["msiexec.exe", "/x", msi, "/qn", "/norestart"], 600)
-    need("the Companion is removed", wait_for(lambda: not service(COMPANION) and not exe(COMPANION).exists(), 90), f"exit {code}")
+    # Desktop is installed beside it, with an ID of its own
+    ps(f"Stop-Service -Name '{COMPANION}' -Force")
 
 
 def ui(action, name=""):
