@@ -10,10 +10,11 @@ import secrets
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from allowed_lib import need
-from fleet_lib import OUT, WEB, WORK, check, run, say, secret, wait_for
+from fleet_lib import FIRST_RULES, OUT, WEB, WORK, check, run, say, secret, wait_for
 
 # Desktop takes the server's rules over HTTPS only
 APP = "https://localhost:21443"
@@ -55,19 +56,17 @@ def files_at(home):
     return [folder, *files]
 
 
-def has_the_policy(console, device, kept, start_again):
-    """The computer fetched the policy, keeps it and says that it applies it.
-    On Windows its first try can come too early, and the next one after five
-    minutes (neo-stk/neodesk-client#662), so the app is started again then."""
+def has_the_policy(console, device, kept, since):
+    """The computer fetched the policy soon after `since`, when it joined,
+    keeps it and says that it applies it."""
     def report():
         _, answer = console("GET", "/api/dataguard/reports")
         types = next((d.get("types") or [] for d in answer.get("devices") or [] if d["device_id"] == device), [])
         return next((t for t in types if t["policy_type"] == "file_transfer"), None)
 
-    if not wait_for(report, 45):
-        say("INFO", "the computer has no rules yet, so the app is started again", "neo-stk/neodesk-client#662")
-        start_again()
-    said = wait_for(report, 90) or {}
+    said = wait_for(report, since + FIRST_RULES - time.monotonic()) or {}
+    took = time.monotonic() - since
+    need(f"the computer has the rules within {FIRST_RULES} seconds", bool(said) and took <= FIRST_RULES, f"looked for {took:.0f} s")
     need("the computer says that it applies the file rules, all of them", said.get("supported") is True and not said.get("partial"), json.dumps(said))
     need("the computer keeps the policy", kept.exists() and POLICY in kept.read_text(encoding="utf-8"), str(kept))
 

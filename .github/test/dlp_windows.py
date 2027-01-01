@@ -7,6 +7,7 @@ Env: OLD the folder with Desktop's exe; those of fleet_lib.py.
 import os
 import re
 import shutil
+import time
 from pathlib import Path
 
 import dlp_lib as dlp
@@ -25,10 +26,6 @@ def ps(script):
 
 def service():
     return ps(f"(Get-Service -Name '{DESKTOP}' -ErrorAction SilentlyContinue).Status")
-
-
-def start_again():
-    ps(f"Restart-Service -Name '{DESKTOP}' -Force")
 
 
 def cli(*args):
@@ -54,13 +51,14 @@ def test():
         cli("--option", "allow-auto-update", "N")
         code, out = cli("--join", invite(console))
         need("the computer joins the server", code == 0, f"exit {code} {out[-300:]}")
+        joined = time.monotonic()
         code, out = cli("--allow-server")
         need("an administrator allows the server", code == 0 and key in out, f"exit {code} {out[-300:]}")
         device = wait_for(lambda: (re.findall(r"^\d{6,}$", cli("--get-id")[1], re.M) or [""])[0], 60)
         password = dlp.device_password()
         code, out = cli("--password", password)
         need("the computer has a password", code == 0, f"exit {code} {out[-300:]}")
-        dlp.has_the_policy(console, device, KEPT, start_again)
+        dlp.has_the_policy(console, device, KEPT, joined)
         dlp.through_the_browser(device, password, Path.home())
     finally:
         logs()
