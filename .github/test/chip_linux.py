@@ -10,6 +10,7 @@ Env: OLD the folder with the deb; those of fleet_lib.py.
 """
 import os
 import re
+import time
 from pathlib import Path
 
 import chip_lib as chip
@@ -58,7 +59,7 @@ def test():
     try:
         chip.without_chip(console, org, device)
         plug_in("first")
-        first = chip.verified(console, org, device)
+        first = chip.verified(console, org, device, time.monotonic())
         chip.check_now(console, device)
         plug_in("second")
         other = chip.chip_changed(console, device, first)

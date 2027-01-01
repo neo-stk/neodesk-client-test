@@ -13,6 +13,7 @@ import re
 import secrets
 import shutil
 import subprocess
+import time
 import zipfile
 from pathlib import Path
 
@@ -89,13 +90,8 @@ Get-Content $out, $err -ErrorAction SilentlyContinue""", seconds + 60)
             link = invite["link"].replace(WEB, WEB.replace("127.0.0.1", HOST))
             done, out = self.cli("--join", link, "--key", key, "--api", invite.get("api_server") or APP)
         chip.need(f"{name}: the computer joins the server", done, out[-300:])
+        self.joined = time.monotonic()
         return wait_for(lambda: (re.findall(r"^\d{6,}\s*$", self.cli("--get-id")[1], re.M) or [""])[0].strip(), 60)
-
-    def prove_anew(self):
-        """Starts the app again. After a failed proof it would wait for five
-        minutes (neo-stk/neodesk-client#656)."""
-        code, out = self.ps(f"Restart-Service '{SERVICE}'")
-        chip.need(f"{self.guest}: the app starts again", code == 0, out[-300:])
 
     def turn_on(self, address):
         """Starts the guest and gives it its address."""
@@ -171,10 +167,7 @@ def test():
     original.turn_on("10.77.0.11")
     device = original.join(console, key)
     chip.put_in(console, org, device)
-    if not wait_for(lambda: chip.record(console, device), 30):
-        say("INFO", "no proof within 30 seconds of joining", "neo-stk/neodesk-client#656")
-        original.prove_anew()
-    first = chip.verified(console, org, device)
+    first = chip.verified(console, org, device, original.joined)
     chip.check_now(console, device)
 
     # From here on two disks grow out of the one the original has now
@@ -185,8 +178,6 @@ Get-VMHardDiskDrive original | Set-VMHardDiskDrive -Path '{WORK}\original-on.vhd
     chip.need("the original's disk is copied", code == 0, out[-300:])
     copy = make_guest("copy", WORK / "copy.vhdx")
     copy.turn_on("10.77.0.12")
-    # Its app started before it had an address
-    copy.prove_anew()
     other = chip.chip_changed(console, device, first)
     # Both run now
     original.turn_on("10.77.0.11")
