@@ -18,11 +18,11 @@ on:
         description: "NeoDesk server release the apps join, 4.3.8 or newer. dev is the build of its main branch"
         default: dev
       kinds:
-        description: "What to check: msi exe headless (Windows), deb (Headless on Linux)"
-        default: "msi exe headless deb"
+        description: "What to check: msi exe headless (Windows), deb (Headless on Linux), linux (Desktop on Linux)"
+        default: "msi exe headless deb linux"
       actions:
-        description: "Cases on Windows: uninstall update retry"
-        default: "uninstall update retry"
+        description: "Cases on Windows: uninstall update retry. Desktop on Linux, by who the server is from: invite installer"
+        default: "uninstall update retry invite installer"
 
 permissions:
   contents: read
@@ -79,12 +79,13 @@ jobs:
           case "$KIND" in
             headless) artifact=neodesk-headless-windows-x86_64 asset='neodesk-headless-*-windows-x86_64.zip' ;;
             deb) artifact=neodesk-headless-linux-x86_64 asset='neodesk-headless_*_amd64.deb' ;;
+            linux) artifact='neodesk-[0-9]*-x86_64.deb' asset='neodesk-[0-9]*-linux-x86_64.deb' ;;
             *) artifact=neodesk-windows-installers-x86_64 asset="neodesk-*-windows-x86_64.$KIND" ;;
           esac
           get() { # <run or release> <folder>
             case "$1" in
               desktop-v*) gh release download "$1" -R "$SRC" -D "$2" -p "$asset" ;;
-              *) gh run download "$1" -R "$SRC" -n "$artifact" -D "$2" ;;
+              *) gh run download "$1" -R "$SRC" -p "$artifact" -D "$2" ;;
             esac
           }
           get "$OLD_BUILD" old
@@ -114,7 +115,7 @@ jobs:
           OUT: ${{ github.workspace }}/out
         run: |
           code=0
-          sudo -E python3 .github/test/fleet_linux.py || code=$?
+          sudo -E python3 .github/test/fleet_${{ matrix.kind == 'linux' && 'desktop' || 'linux' }}.py || code=$?
           sudo chown -R "$USER" out
           exit $code
       - if: always()

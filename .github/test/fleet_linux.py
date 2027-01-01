@@ -9,22 +9,11 @@ Env: OLD the folder with the deb; those of fleet_lib.py.
 import os, re, shutil, time
 from pathlib import Path
 
-from fleet_lib import CONSOLE_DNS, OUT, all_applied, block_usb, check, device_token, finish, listed, rules_of, run, say, server_record, set_up, start_server, usb_blocked, usb_follows, wait_for
+from fleet_lib import CONSOLE_DNS, LINUX_RESOURCES, OUT, PROXY, all_applied, block_usb, check, device_token, finish, listed, rules_of, run, say, server_record, set_up, start_server, usb_blocked, usb_follows, wait_for
+from fleet_lib import linux_state as state
 
 APP = "http://127.0.0.1:21121"
 ETC = Path("/etc/neodesk")
-PROXY = "10.99.1.3:3128"
-FILES = [Path("/etc/systemd/resolved.conf.d/neodesk-fleet.conf"), Path("/etc/profile.d/neodesk-proxy.sh"), Path("/etc/apt/apt.conf.d/95neodesk-proxy")]
-
-
-def state():
-    """The computer's own DNS servers beside those of its network cards, the
-    proxy a new sign-in and apt get, and the files that say so."""
-    dns = run(["resolvectl", "dns"])[1].splitlines()
-    return {"dns": next((line.split(":", 1)[1].split() for line in dns if line.startswith("Global")), []),
-            "sign-in": run(["env", "-i", "sh", "-lc", "echo $https_proxy"])[1],
-            "apt": run(["apt-config", "dump", "--format", "%v%n", "Acquire::http::Proxy"])[1],
-            "files": [str(f) for f in FILES if f.exists()]}
 
 
 def asked():
@@ -67,7 +56,7 @@ def test():
     check("the computer joins the server", code == 0, f"exit {code} {out.replace(token, '<token>')[-300:]}")
     usb_follows(time.monotonic())
     device = wait_for(lambda: (re.findall(r"^\d{6,}$", run(["neodesk", "--get-id"])[1], re.M) or [""])[0], 60)
-    org = set_up(console, device, [{"name": "Office DNS", "type": "dns", "address": ", ".join(CONSOLE_DNS)}, {"name": "Office proxy", "type": "proxy", "address": PROXY}])
+    org = set_up(console, device, LINUX_RESOURCES)
     wait_for(lambda: all_applied(console, org), 150, 4)
     applied = state()
     say("STATE", "set up by the console", str(applied))

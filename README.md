@@ -9,7 +9,7 @@ apps against a real NeoDesk server. It holds no source of the apps. What a run n
 |---|---|
 | `rename-e2e.yml` | Every test of the harness. The input `jobs` picks which ones run |
 | `windows-service.yml` | The Windows installer, its service, updates that are cut off, and the app's windows |
-| `fleet-resources.yml` | For a release: what the console sets up on a computer is applied, goes with an uninstall, stays over an update, and a failed removal is tried again. The data protection rules go and stay with it |
+| `fleet-resources.yml` | For a release: what the console sets up on a computer is applied, goes with an uninstall, stays over an update, and a failed removal is tried again. The data protection rules go and stay with it. On a Linux desktop with a person signed in the service sets it up once its key is approved, and again after a reinstall |
 | `security-chip.yml` | For a release: a computer proves its security chip, another chip, a copy and a computer without one are told apart, and "Check now" leaves a verified computer alone |
 | `server-allowed.yml` | For a release: the server's audit log gets an entry when an administrator allows the server on a computer or takes that back, and says how it was done |
 | `data-protection.yml` | For a release: a data protection policy that blocks a file ending holds on a computer with Desktop, for files the browser uploads and downloads, and the console gets the events |

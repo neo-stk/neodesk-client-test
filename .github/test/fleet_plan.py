@@ -35,6 +35,16 @@ def builds(sha, workflows):
     return found
 
 
+def takes(kind, action):
+    """On a Linux server the resources are only set up and go with the package.
+    On a Linux desktop it is about who the computer's server is from."""
+    if action in ("invite", "installer"):
+        return kind == "linux"
+    if action in ("uninstall", "update", "retry"):
+        return kind != "linux" and (kind != "deb" or action == "uninstall")
+    return True
+
+
 published = REF.startswith("desktop-v")
 sha = api(f"commits/{REF}")["sha"]
 have = {} if published else builds(sha, WORKFLOWS)
@@ -43,8 +53,7 @@ jobs, missing = [], set()
 for kind in KINDS:
     runs = [REF] if published else [run for name in have if fnmatch.fnmatch(name, ARTIFACT[kind]) for run in have[name]]
     companion = [REF.replace("desktop", "companion", 1)] if published else companions.get(ARTIFACT[kind], [])
-    # On Linux the resources are only set up and go with the package
-    for action in (a for a in ACTIONS if kind != "deb" or a not in ("update", "retry")):
+    for action in (a for a in ACTIONS if takes(kind, a)):
         if action == "update" and published:
             print(f"::notice::{kind} update is left out: {REF} is one build, and an update needs two")
         elif len(runs) < (2 if action == "update" else 1):
