@@ -3,7 +3,8 @@
 person is signed in: DNS servers and a proxy. The app runs as the person, so the
 background service sets them up, once its key is approved. They go with the
 package, come back after a reinstall that kept the settings, stay over an update
-and go when the computer leaves its server. Every check reads the system itself. Runs as root.
+and go when the computer leaves its server. Every check reads the system itself.
+Runs as root.
 
 Env: ACTION invite (an administrator joins with a link) or installer (the
 server is in /etc/neodesk/neodesk-install.txt before the first start); OLD the
@@ -110,8 +111,9 @@ def test():
         device = get_id()
         wait_for(lambda: waiting_key(console, device), 120)
         org = set_up(console, device, LINUX_RESOURCES)
-        # Longer than the app takes between two heartbeats
-        time.sleep(40)
+        # The app says what the service takes with its first signed heartbeat
+        # after the join, which can be a minute and a half later
+        wait_for(lambda: all(r.get("waiting") == 1 for r in listed(console, org)), 180, 4)
         rows, state = listed(console, org), linux_state()
         check("until the key is approved nothing is set up, and the console says what it waits for", rows and all(r.get("waiting") == 1 and not r.get("applied") for r in rows) and not state["files"],
               f"{[(r['name'], r.get('waiting'), r.get('applied')) for r in rows]} {state['files']}")
