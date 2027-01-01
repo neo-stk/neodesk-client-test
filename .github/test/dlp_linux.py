@@ -13,7 +13,7 @@ from pathlib import Path
 
 import dlp_lib as dlp
 from allowed_lib import invite, need
-from fleet_lib import OUT, finish, run, say, start_server, wait_for
+from fleet_lib import OUT, block_usb, finish, run, say, start_server, usb_follows, wait_for
 
 PERSON = "ndperson"
 HOME = Path("/home") / PERSON
@@ -55,6 +55,7 @@ def test():
     console, key = start_server(dlp.APP)
     dlp.https_front()
     dlp.block_executables(console)
+    block_usb(console)
     for path in dlp.files_at(HOME):
         shutil.chown(path, PERSON, PERSON)
     try:
@@ -72,6 +73,7 @@ def test():
         code, out = sudo_neodesk("--password", password)
         need("the computer has a password", code == 0, f"exit {code} {out[-300:]}")
         dlp.has_the_policy(console, device, KEPT, joined)
+        usb_follows(joined)
         dlp.through_the_browser(device, password, HOME)
     finally:
         logs()

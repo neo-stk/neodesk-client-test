@@ -129,9 +129,8 @@ def set_up(console, device, resources):
 
 
 POLICY = "Block executables"
-# The data protection rules come a few seconds after joining. They once took
-# five minutes when the app was faster than its own registration
-# (neo-stk/neodesk-client#662)
+# The console's rules apply a few seconds after joining. The next look comes
+# after five minutes (neo-stk/neodesk-client#662)
 FIRST_RULES = 60
 
 
@@ -142,6 +141,31 @@ def block_executables(console):
         "name": POLICY, "policy_type": "file_transfer", "action": "block", "enabled": True,
         "rules": [{"key": "file_ext", "value": ".exe"}]})
     check("the console takes a data protection policy", status == 201, f"HTTP {status} {str(made)[:200]}")
+
+
+def block_usb(console):
+    """The USB rule of the console's Resource control page, for every computer.
+    Before the computer joins, like the policy."""
+    status, answer = console("PUT", "/api/panel/resource-control/org-policy", {"usb": {"storage_policy": "blocked"}})
+    check("the console takes the USB rule", status == 200, f"HTTP {status} {str(answer)[:200]}")
+
+
+def usb_blocked():
+    """The system takes no USB drive: Windows starts no driver for one, and
+    Linux has the app's rule for udev."""
+    if os.name == "nt":
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Services\USBSTOR") as key:
+            return winreg.QueryValueEx(key, "Start")[0] == 4
+    rule = Path("/etc/udev/rules.d/72-neodesk-resource-control.rules")
+    return rule.exists() and "NEODESK_USB_BLOCKED" in rule.read_text(encoding="utf-8")
+
+
+def usb_follows(since):
+    """The computer follows the USB rule soon after `since`, when it joined."""
+    held = wait_for(usb_blocked, since + FIRST_RULES - time.monotonic())
+    took = time.monotonic() - since
+    check(f"USB drives are blocked within {FIRST_RULES} seconds after joining", bool(held) and took <= FIRST_RULES, f"looked for {took:.0f} s")
 
 
 def rules_of(folder):

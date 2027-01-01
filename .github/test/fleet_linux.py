@@ -9,7 +9,7 @@ Env: OLD the folder with the deb; those of fleet_lib.py.
 import os, re, shutil, time
 from pathlib import Path
 
-from fleet_lib import CONSOLE_DNS, OUT, all_applied, check, device_token, finish, listed, rules_of, run, say, server_record, set_up, start_server, wait_for
+from fleet_lib import CONSOLE_DNS, OUT, all_applied, block_usb, check, device_token, finish, listed, rules_of, run, say, server_record, set_up, start_server, usb_blocked, usb_follows, wait_for
 
 APP = "http://127.0.0.1:21121"
 ETC = Path("/etc/neodesk")
@@ -55,6 +55,7 @@ def test():
         run(["iptables", "-I", "OUTPUT", "!", "-o", "lo", "-p", "udp", *to, "--dport", "53"])
     resolves("before the app", False)
     console, key = start_server(APP)
+    block_usb(console)
     deb = next(Path(os.environ["OLD"]).rglob("neodesk-headless_*_amd64.deb"))
     # The runner's own package lists name packages that are gone by now
     run(["apt-get", "update"])
@@ -64,6 +65,7 @@ def test():
     token = device_token(console)
     code, out = run(["neodesk", "--enroll", "--server", "127.0.0.1", "--key", key, "--token", token, "--api", APP], 180)
     check("the computer joins the server", code == 0, f"exit {code} {out.replace(token, '<token>')[-300:]}")
+    usb_follows(time.monotonic())
     device = wait_for(lambda: (re.findall(r"^\d{6,}$", run(["neodesk", "--get-id"])[1], re.M) or [""])[0], 60)
     org = set_up(console, device, [{"name": "Office DNS", "type": "dns", "address": ", ".join(CONSOLE_DNS)}, {"name": "Office proxy", "type": "proxy", "address": PROXY}])
     wait_for(lambda: all_applied(console, org), 150, 4)
@@ -89,6 +91,7 @@ def test():
     check("uninstall: the computer has its own DNS servers back", after["dns"] == before["dns"], f"{after['dns']} before {before['dns']}")
     check("uninstall: the proxy is gone, for a sign-in and for apt", (after["sign-in"], after["apt"]) == (before["sign-in"], before["apt"]), str(after))
     check("uninstall: no file of it stays", not after["files"], str(after["files"]))
+    check("uninstall: USB drives are allowed again", not usb_blocked())
     check("uninstall: no data protection rules and no events", not rules_of(ETC), str(rules_of(ETC)))
     resolves("after the uninstall", False)
 
