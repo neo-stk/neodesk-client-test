@@ -128,6 +128,24 @@ def set_up(console, device, resources):
     return org["id"]
 
 
+POLICY = "Block executables"
+
+
+def block_executables(console):
+    """A policy of the console's Data protection page. Before the computer
+    joins: it looks for a new one every five minutes."""
+    status, made = console("POST", "/api/dataguard/policies", {
+        "name": POLICY, "policy_type": "file_transfer", "action": "block", "enabled": True,
+        "rules": [{"key": "file_ext", "value": ".exe"}]})
+    check("the console takes a data protection policy", status == 201, f"HTTP {status} {str(made)[:200]}")
+
+
+def rules_of(folder):
+    """The data protection files in the app's folder: the rules, and the events
+    that wait for the server."""
+    return sorted(p.relative_to(folder).as_posix() for p in folder.rglob("*dataprotection*"))
+
+
 def listed(console, org):
     return console("GET", f"/api/panel/fleet/resources/{org}")[1].get("resources", [])
 

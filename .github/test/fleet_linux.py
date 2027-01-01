@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
 """What the console sets up on a Linux server with NeoDesk Headless: DNS
 servers and a proxy, the kinds the app sets up there. They go with the package.
-Every check reads the system itself. Runs as root.
+So do the rules of the Data protection page. Every check reads the system
+itself. Runs as root.
 
 Env: OLD the folder with the deb; those of fleet_lib.py.
 """
 import os, re, shutil, time
 from pathlib import Path
 
-from fleet_lib import CONSOLE_DNS, OUT, all_applied, check, device_token, finish, listed, run, say, server_record, set_up, start_server, wait_for
+from fleet_lib import CONSOLE_DNS, OUT, all_applied, check, device_token, finish, listed, rules_of, run, say, server_record, set_up, start_server, wait_for
 
 APP = "http://127.0.0.1:21121"
+ETC = Path("/etc/neodesk")
 PROXY = "10.99.1.3:3128"
 FILES = [Path("/etc/systemd/resolved.conf.d/neodesk-fleet.conf"), Path("/etc/profile.d/neodesk-proxy.sh"), Path("/etc/apt/apt.conf.d/95neodesk-proxy")]
 
@@ -74,6 +76,11 @@ def test():
     log = run(["journalctl", "-u", "neodesk", "--no-pager"])[1].replace(token, "<token>")
     (OUT / "service.log").write_text(log)
 
+    # The app takes the rules over HTTPS only, and this server has none, so the
+    # test writes the two files
+    for name in ("neodesk-dataprotection.json", "NeoDesk Headless_dataprotection_events.json"):
+        (ETC / name).write_text("[]")
+    check("before the uninstall: the data protection rules and events are there", len(rules_of(ETC)) == 2, str(rules_of(ETC)))
     code, out = run(["apt-get", "remove", "-y", "neodesk-headless"], 300)
     check("uninstall: the package and its service are gone", code == 0 and active() != "active" and not shutil.which("neodesk"), f"exit {code} {out[-300:]}, service {active()}")
     time.sleep(3)
@@ -82,6 +89,7 @@ def test():
     check("uninstall: the computer has its own DNS servers back", after["dns"] == before["dns"], f"{after['dns']} before {before['dns']}")
     check("uninstall: the proxy is gone, for a sign-in and for apt", (after["sign-in"], after["apt"]) == (before["sign-in"], before["apt"]), str(after))
     check("uninstall: no file of it stays", not after["files"], str(after["files"]))
+    check("uninstall: no data protection rules and no events", not rules_of(ETC), str(rules_of(ETC)))
     resolves("after the uninstall", False)
 
 
