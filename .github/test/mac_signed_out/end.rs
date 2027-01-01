@@ -62,7 +62,9 @@ impl Programs for Mac {
                 return gone_or();
             }
             let read = proc_pid_rusage(pid, 0, usage.as_mut_ptr()) == 0;
-            Ok(Some(Program { session: audit.asid, parent: info[4] as i32, account: info[7], began: read.then_some(usage[10]) }))
+            Ok(Some(Program { session: audit.asid, parent: info[4] as i32, remote: audit.addr != [0; 4],
+                // pbi_comm starts at byte 48
+                sshd: info[7] == 0 && info[12].to_ne_bytes() == *b"sshd", account: info[7], began: read.then_some(usage[10]) }))
         }
     }
     fn at_screen(&self) -> Option<Screen> {
