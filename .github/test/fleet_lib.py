@@ -129,6 +129,10 @@ def set_up(console, device, resources):
 
 
 POLICY = "Block executables"
+# The data protection rules come a few seconds after joining. They once took
+# five minutes when the app was faster than its own registration
+# (neo-stk/neodesk-client#662)
+FIRST_RULES = 60
 
 
 def block_executables(console):

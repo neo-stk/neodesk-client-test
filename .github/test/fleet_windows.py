@@ -11,7 +11,7 @@ the folders with the packages; those of fleet_lib.py.
 import hashlib, json, os, re, shutil, socket, subprocess, sys, time, winreg, zipfile
 from pathlib import Path
 
-from fleet_lib import CONSOLE_DNS, OUT, POLICY, WORK, all_applied, block_executables, check, device_token, finish, listed, rules_of, run, say, server_record, set_up, start_server, wait_for
+from fleet_lib import CONSOLE_DNS, FIRST_RULES, OUT, POLICY, WORK, all_applied, block_executables, check, device_token, finish, listed, rules_of, run, say, server_record, set_up, start_server, wait_for
 
 KIND, ACTION = os.environ["KIND"], os.environ["ACTION"]
 # Desktop is given the API over HTTPS, as a real server has it
@@ -232,14 +232,9 @@ def has_rules():
 
 
 def keep_rules():
-    """The service fetched the policy. Its first try can come before the join
-    is through, and the next one after five minutes (neo-stk/neodesk-client#662),
-    so it is started again then. No file is blocked here, so the list of the
-    events that wait is written by the test."""
-    if not wait_for(has_rules, 45):
-        say("INFO", "no data protection rules yet, so the service is started again", "neo-stk/neodesk-client#662")
-        ps(f"Restart-Service -Name '{SERVICE}' -Force")
-    check("applied: the service keeps the data protection rules", wait_for(has_rules, 90), str(rules_of(DATA)))
+    """The service fetched the policy. No file is blocked here, so the list of
+    the events that wait is written by the test."""
+    check("applied: the service keeps the data protection rules", wait_for(has_rules, FIRST_RULES), str(rules_of(DATA)))
     EVENTS.write_text("[]", encoding="utf-8")
 
 
