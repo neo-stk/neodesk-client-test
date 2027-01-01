@@ -2,7 +2,8 @@
 """What the console sets up on a Windows computer: DNS servers, a shared
 printer, a printer at an address and a network drive on a free letter. It goes
 with an uninstall, stays over an update, and a removal that fails is tried
-again. Every check reads Windows itself, no log of the app.
+again. So do the rules of the console's Data protection page, which the service
+keeps in %ProgramData%. Every check reads Windows itself, no log of the app.
 
 Env: KIND exe, msi or headless; ACTION uninstall, update or retry; OLD and NEW
 the folders with the packages; those of fleet_lib.py.
@@ -10,7 +11,7 @@ the folders with the packages; those of fleet_lib.py.
 import hashlib, json, os, re, shutil, socket, subprocess, sys, time, winreg, zipfile
 from pathlib import Path
 
-from fleet_lib import CONSOLE_DNS, OUT, WORK, all_applied, check, device_token, finish, listed, run, say, server_record, set_up, start_server, wait_for
+from fleet_lib import CONSOLE_DNS, OUT, POLICY, WORK, all_applied, block_executables, check, device_token, finish, listed, rules_of, run, say, server_record, set_up, start_server, wait_for
 
 KIND, ACTION = os.environ["KIND"], os.environ["ACTION"]
 # Desktop is given the API over HTTPS, as a real server has it
@@ -18,6 +19,10 @@ APP = "https://localhost:21443"
 SERVICE = "NeoDesk Headless" if KIND == "headless" else "NeoDesk Desktop"
 DIR = Path(os.environ["ProgramFiles"]) / SERVICE
 EXE = DIR / "neodesk.exe"
+DATA = Path(os.environ["ProgramData"]) / SERVICE
+# The folder everyone can read has the rules alone, the events lie beside it
+RULES = DATA / "dataprotection/neodesk-dataprotection.json"
+EVENTS = DATA / f"{SERVICE}_dataprotection_events.json"
 HOST = socket.gethostname()
 OWN_DNS = ["1.1.1.1", "1.0.0.1"]
 SHARED, TCP, SHARE = rf"\\{HOST}\HallShare", "Desk printer", rf"\\{HOST}\ndshare"
@@ -167,8 +172,13 @@ def uninstall():
         code = re.search(r"\{[0-9A-Fa-f-]{36}\}", name + command)
         say("INFO", "Windows' uninstall entry", f"{name}: {command}")
         return msi("uninstall", "/x", code.group(0) if code else package("OLD", "*.msi"))
-    # From a copy: the script belongs to the version that is installed
-    return headless("NEW" if ACTION == "update" else "OLD", "-Uninstall")
+    # From a copy: the script belongs to the version that is installed. One
+    # of the cases keeps the ID and the join for a reinstall
+    return headless("NEW" if ACTION == "update" else "OLD", "-Uninstall", *(["-KeepData"] if keeps_data() else []))
+
+
+def keeps_data():
+    return KIND == "headless" and ACTION == "uninstall"
 
 
 def prepare():
@@ -217,8 +227,25 @@ def join(console, key):
     return wait_for(lambda: (re.findall(r"^\d{6,}$", cli("--get-id")[1], re.M) or [""])[0], 60)
 
 
+def has_rules():
+    return RULES.exists() and POLICY in RULES.read_text(encoding="utf-8")
+
+
+def keep_rules():
+    """The service fetched the policy. Its first try can come before the join
+    is through, and the next one after five minutes (neo-stk/neodesk-client#662),
+    so it is started again then. No file is blocked here, so the list of the
+    events that wait is written by the test."""
+    if not wait_for(has_rules, 45):
+        say("INFO", "no data protection rules yet, so the service is started again", "neo-stk/neodesk-client#662")
+        ps(f"Restart-Service -Name '{SERVICE}' -Force")
+    check("applied: the service keeps the data protection rules", wait_for(has_rules, 90), str(rules_of(DATA)))
+    EVENTS.write_text("[]", encoding="utf-8")
+
+
 def remove_and_look(main, before):
     """Uninstalls the app: nothing of the console's may stay."""
+    check("before the uninstall: the rules, their folder and the events are there", has_rules() and EVENTS.exists(), str(rules_of(DATA)))
     code, out = uninstall()
     say("INFO", "uninstall", f"exit {code} {out[-300:]}")
     check("uninstall: the app and its service are gone", wait_for(lambda: not service() and not EXE.exists(), 120), f"service '{service()}', program there: {EXE.exists()}")
@@ -230,11 +257,18 @@ def remove_and_look(main, before):
     check("uninstall: the printer at an address and its port are gone", TCP not in after["printers"] and not after["ports"], f"{after['printers']} {after['ports']}")
     check("uninstall: the network drive is gone", not after["drives"], str(after["drives"]))
     check("uninstall: the computer's own printer stays", "Hall printer" in after["printers"], str(after["printers"]))
+    check("uninstall: no data protection rules, no events and no folder of theirs", not rules_of(DATA), str(rules_of(DATA)))
+    say("INFO", "what stays in the app's folder", str(sorted(p.name for p in DATA.iterdir()) if DATA.exists() else "no folder"))
+    if keeps_data():
+        check("uninstall with -KeepData: the ID and the join stay", DATA.exists() and any(DATA.rglob("*.toml")), str(DATA))
 
 
 def update(main, applied, console, org):
     """Installs the newer build: the resources stay all the time."""
     old = sha()
+    # It goes with the folder, also when the service fetches the rules again
+    mark = RULES.with_name("of-the-test.txt")
+    mark.write_text("from before the update", encoding="utf-8")
     if KIND == "exe":
         code, out = run_app([package("NEW", "*.exe"), "--update"], 240)
     else:
@@ -251,6 +285,7 @@ def update(main, applied, console, org):
     say("STATE", "after the update", brief(looks[-1]))
     check("update: DNS servers, printers and the drive stay, in every look for 120 s", all(kept), f"{sum(kept)} of {len(kept)} looks")
     resolves("after the update", CONSOLE_DNS)
+    check("update: the data protection rules stay, and nobody took their folder away", has_rules() and mark.exists() and EVENTS.exists(), str(rules_of(DATA)) + f", mark {mark.exists()}")
     check("update: the console still has them as applied", wait_for(lambda: all_applied(console, org), 60), str([(r["name"], r.get("applied")) for r in listed(console, org)]))
 
 
@@ -287,6 +322,7 @@ def test():
     check("the letter Z is free, and nothing of the console's is there", not before["drives"] and not before["ports"] and not Path("Z:/").exists(), brief(before))
     resolves("before the app", OWN_DNS)
     console, key = start_server(APP)
+    block_executables(console)
     code, out = install("OLD")
     check("the app is installed and its service runs", wait_for(lambda: service() == "Running" and EXE.exists(), 90), f"exit {code} {out[-200:]}, service {service()}")
     say("INFO", "installed", f"{cli('--version')[1][-60:]} {sha()}")
@@ -301,6 +337,7 @@ def test():
              check("applied: the network drive, on the free letter Z", applied["drives"] == [DRIVE], str(applied["drives"])),
              check("applied: the console says so for each", all_applied(console, org), f"{[(r['name'], r.get('applied')) for r in listed(console, org)]} {server_record(device)}")]
     resolves("set up by the console", CONSOLE_DNS)
+    keep_rules()
     if ACTION == "update":
         update(main, applied, console, org)
     elif ACTION == "retry" and ready[2]:
