@@ -1,0 +1,131 @@
+# For a release, started by hand: a data protection policy of the console that
+# blocks a file ending holds on a computer with Desktop. The browser's Viewer
+# uploads and downloads files over the file sheet, and the console gets an
+# event that names the policy and the file. The builds come from runs of the
+# client's release workflows at client_ref; README.md says how to start them.
+# No secrets.
+name: Data protection
+run-name: "Data protection with ${{ inputs.client_ref }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      client_ref:
+        description: "The client's branch, commit or tag to check. Its builds have to be there (README.md). A published release (desktop-v1.9.0) is checked with its own packages"
+        default: main
+      server_ref:
+        description: "NeoDesk server release the apps join, 4.3.8 or newer. dev is the build of its main branch"
+        default: dev
+      kinds:
+        description: "Desktop on which system: exe (Windows), linux"
+        default: "exe linux"
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  SRC: neo-stk/neodesk-client
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: .github/test
+      - id: plan
+        env:
+          CLIENT_REF: ${{ inputs.client_ref }}
+          KINDS: ${{ inputs.kinds }}
+          ACTIONS: files
+        run: python3 .github/test/fleet_plan.py
+
+  check:
+    needs: plan
+    name: ${{ matrix.kind }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 18
+    env:
+      PYTHONUNBUFFERED: "1"
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: .github/test
+      - name: Fetch the builds and the server
+        shell: bash
+        env:
+          BUILD: ${{ matrix.old }}
+          SERVER_REF: ${{ inputs.server_ref }}
+        run: |
+          set -euo pipefail
+          get() { # <run or release> <artifact> <file of the release> <folder>
+            case "$1" in
+              *-v*) gh release download "$1" -R "$SRC" -D "$4" -p "$3" ;;
+              *) gh run download "$1" -R "$SRC" -p "$2" -D "$4" ;;
+            esac
+          }
+          if [ "$RUNNER_OS" = Windows ]; then
+            get "$BUILD" neodesk-windows-installers-x86_64 'neodesk-*-windows-x86_64.exe' old
+          else
+            get "$BUILD" 'neodesk-[0-9]*-x86_64.deb' 'neodesk-[0-9]*-linux-x86_64.deb' old
+          fi
+          server=${{ runner.os == 'Windows' && 'neodesk-server-windows-amd64.exe' || 'neodesk-server-linux-amd64' }}
+          # The dev release is gone for a moment while a new build takes its place
+          for try in 1 2 3 4 5 6 7; do
+            gh release download "$SERVER_REF" -R neodeskapp/neodesk -D server -p "$server" --clobber && break
+            [ $try -lt 7 ] || exit 1
+            sleep 20
+          done
+          chmod +x "server/$server"
+          echo "SERVER_EXE=$(cd server && { pwd -W 2>/dev/null || pwd; })/$server" >> "$GITHUB_ENV"
+      - name: Fetch the browser
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/browsers"
+          echo "PLAYWRIGHT_BROWSERS_PATH=$PLAYWRIGHT_BROWSERS_PATH" >> "$GITHUB_ENV"
+          if [ "$RUNNER_OS" = Windows ]; then
+            python -m pip install --quiet playwright
+            python -m playwright install chromium >/dev/null
+          else
+            # For root, who runs the test
+            python3 -m venv "$RUNNER_TEMP/python"
+            "$RUNNER_TEMP/python/bin/pip" install --quiet playwright
+            "$RUNNER_TEMP/python/bin/playwright" install --with-deps chromium >/dev/null
+          fi
+          bash .github/test/published-releases.sh block
+      - name: Windows
+        if: runner.os == 'Windows'
+        shell: bash
+        env:
+          OLD: ${{ github.workspace }}\old
+          OUT: ${{ github.workspace }}\out
+        run: python .github/test/dlp_windows.py
+      - name: Linux
+        if: runner.os == 'Linux'
+        env:
+          OLD: ${{ github.workspace }}/old
+          OUT: ${{ github.workspace }}/out
+        run: |
+          code=0
+          sudo -E "$RUNNER_TEMP/python/bin/python" .github/test/dlp_linux.py || code=$?
+          sudo chown -R "$USER" out
+          exit $code
+      - if: always()
+        shell: bash
+        run: bash .github/test/published-releases.sh allow
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.kind }}-data-protection
+          path: out

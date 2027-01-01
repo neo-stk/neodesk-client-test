@@ -12,6 +12,7 @@ apps against a real NeoDesk server. It holds no source of the apps. What a run n
 | `fleet-resources.yml` | For a release: what the console sets up on a computer is applied, goes with an uninstall, stays over an update, and a failed removal is tried again |
 | `security-chip.yml` | For a release: a computer proves its security chip, another chip, a copy and a computer without one are told apart, and "Check now" leaves a verified computer alone |
 | `server-allowed.yml` | For a release: the server's audit log gets an entry when an administrator allows the server on a computer or takes that back, and says how it was done |
+| `data-protection.yml` | For a release: a data protection policy that blocks a file ending holds on a computer with Desktop, for files the browser uploads and downloads, and the console gets the events |
 | `mac-launch.yml` | Downloads a released macOS app as a browser does, installs it and starts it |
 
 The scripts are in `.github/test`.
@@ -53,6 +54,12 @@ done
 gh workflow run neodesk-companion-release.yml -R neo-stk/neodesk-client --ref main -f publish_release=false
 # once all three are done
 gh workflow run server-allowed.yml -R neo-stk/neodesk-client-test -f client_ref=main -f server_ref=dev
+```
+
+`data-protection.yml` needs a build of Desktop for each system, as above without the Companion, and a server of 4.3.8 or newer:
+
+```sh
+gh workflow run data-protection.yml -R neo-stk/neodesk-client-test -f client_ref=main -f server_ref=dev
 ```
 
 Everything here is public, also the logs and artifacts of the runs: no real servers, secrets or customer data.
