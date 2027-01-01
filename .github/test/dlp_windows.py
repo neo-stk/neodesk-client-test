@@ -13,7 +13,6 @@ import dlp_lib as dlp
 from allowed_lib import invite, need
 from fleet_lib import OUT, finish, run, start_server, wait_for
 
-APP = "http://127.0.0.1:21121"
 DESKTOP = "NeoDesk Desktop"
 EXE = Path(os.environ["ProgramFiles"]) / DESKTOP / "neodesk.exe"
 DATA = Path(os.environ["ProgramData"]) / DESKTOP
@@ -36,7 +35,8 @@ def logs():
 
 
 def test():
-    console, key = start_server(APP)
+    console, key = start_server(dlp.APP)
+    dlp.https_front()
     dlp.block_executables(console)
     dlp.files_at(Path.home())
     try:

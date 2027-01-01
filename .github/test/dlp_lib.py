@@ -7,16 +7,33 @@ Env: those of fleet_lib.py.
 import json
 import os
 import secrets
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
 from allowed_lib import need
 from fleet_lib import OUT, WEB, WORK, check, run, say, secret, wait_for
 
+# Desktop takes the server's rules over HTTPS only
+APP = "https://localhost:21443"
 POLICY = "Block executables"
 # In the person's home, where the file sheet opens
 REMOTE_FILE, REMOTE_FOLDER = "dlp-report.txt", "dlp-folder"
 FOLDER_FILES = ["notes.txt", "plan.txt"]
+
+
+def https_front():
+    """The server's API over HTTPS, with a certificate the computer trusts."""
+    key, cert = WORK / "front.key", WORK / "front.pem"
+    code, out = run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "3", "-subj", "/CN=NeoDesk test", "-addext", "subjectAltName=DNS:localhost", "-keyout", key, "-out", cert])
+    if os.name == "nt":
+        trusted, _ = run(["certutil", "-addstore", "-f", "Root", cert])
+    else:
+        shutil.copy(cert, "/usr/local/share/ca-certificates/neodesk-test.crt")
+        trusted, _ = run(["update-ca-certificates"])
+    need("the server's certificate is made and trusted", code == 0 and trusted == 0, out[-200:] if code else "")
+    subprocess.Popen([sys.executable, Path(__file__).with_name("tls_front.py"), "21443", "21121", cert, key], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 def block_executables(console):

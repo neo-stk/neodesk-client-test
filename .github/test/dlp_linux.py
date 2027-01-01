@@ -14,7 +14,6 @@ import dlp_lib as dlp
 from allowed_lib import invite, need
 from fleet_lib import OUT, finish, run, start_server, wait_for
 
-APP = "http://127.0.0.1:21121"
 PERSON = "ndperson"
 HOME = Path("/home") / PERSON
 KEPT = Path("/etc/neodesk/neodesk-dataprotection.json")
@@ -40,7 +39,8 @@ def logs():
 def test():
     code, out = run(["bash", Path(__file__).with_name("linux-desktop.sh"), "up", PERSON], 600)
     need("a person is signed in to a desktop", code == 0, out[-400:])
-    console, key = start_server(APP)
+    console, key = start_server(dlp.APP)
+    dlp.https_front()
     dlp.block_executables(console)
     for path in dlp.files_at(HOME):
         shutil.chown(path, PERSON, PERSON)
