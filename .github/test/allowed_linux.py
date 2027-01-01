@@ -55,6 +55,13 @@ def install(key):
     need("the service starts, and its --server in the person's session", wait_for(lambda: active() == "active" and servers(), 90), f"service {active()}, {servers()}")
 
 
+def leave():
+    """Takes the server's permission back. The service starts again."""
+    code, out = sudo_neodesk("--leave-server")
+    noted = lambda: sudo_neodesk("--option", "nd-allowed-server")[1].splitlines()[-1:] == ["none"]  # noqa: E731
+    check("--leave-server withdraws the server", code == 0 and not FILE.exists() and wait_for(lambda: active() == "active" and servers() and noted(), 60), f"exit {code} {out[-300:]}")
+
+
 def logs():
     (OUT / "service.log").write_text(run(["journalctl", "-u", "neodesk", "--no-pager"])[1])
     for name, folder in (("root", Path("/root")), (PERSON, Path("/home") / PERSON)):
@@ -77,16 +84,16 @@ def test():
         wait_for(lambda: active() == "active" and servers(), 60)
         log.gets_nothing("another start")
 
-        code, out = sudo_neodesk("--leave-server")
-        check("--leave-server withdraws the server", code == 0 and not FILE.exists(), f"exit {code} {out[-300:]}")
-        log.gets("--leave-server", device, WITHDRAWN, "command_line")
-        wait_for(lambda: active() == "active" and servers(), 60)
+        leave()
+        log.may_get("--leave-server with the installer's server", WITHDRAWN, "command_line")
         code, out = sudo_neodesk("--allow-server")
         check("--allow-server allows the server", code == 0 and key in out, f"exit {code} {out[-300:]}")
         log.gets("--allow-server", device, ALLOWED, "command_line")
         code, out = sudo_neodesk("--allow-server")
         say("INFO", "--allow-server once more", f"exit {code}")
         log.gets_nothing("--allow-server once more")
+        leave()
+        log.gets("--leave-server", device, WITHDRAWN, "command_line")
         log.ends()
     finally:
         logs()

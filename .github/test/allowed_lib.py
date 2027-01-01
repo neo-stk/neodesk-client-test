@@ -52,6 +52,15 @@ class Log:
         check(f"{step}: it is about this computer, and reported by it", device and entry.get("target") == device and details.get("reported_by") == "computer",
               f"computer {device}, entry about {entry.get('target')}, reported by {details.get('reported_by')}")
 
+    def may_get(self, step, action, way, seconds=60):
+        """The step should make this entry, and the app is known not to."""
+        new = wait_for(self.fresh, seconds) or []
+        self.seen += new
+        found = [(e["action"], (e.get("details") or {}).get("way")) for e in new]
+        self.wanted += found
+        say("INFO", f"{step}: the entry", "is there" if new else "is missing, as known")
+        check(f"{step}: no other entry than {action}, {way}", found in ([], [(action, way)]), str(found))
+
     def gets_nothing(self, step, seconds=15):
         """The step makes no entry. One that comes later is one too many in
         the next step, or at the end."""
