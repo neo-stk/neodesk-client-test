@@ -233,6 +233,92 @@ def desktop(device):
     window.kill()
 
 
+def picture(name):
+    """The screen as the person sees it; nothing where the runner has no Pillow"""
+    try:
+        from PIL import ImageGrab
+        ImageGrab.grab().save(OUT / f"{name}.png")
+    except Exception as e:
+        record("INFO", f"no picture {name}", repr(e))
+
+
+def questions(console, device):
+    """The person at the computer is asked before a session (neo-stk/neodesk#1655)"""
+    import ctypes
+
+    groups = console.json("GET", "/api/mesh/groups")[1]["groups"]
+    if "ask_desktop" not in groups[0]:
+        record("INFO", "this server asks nobody", "")
+        return
+    user32 = ctypes.windll.user32
+
+    def switches(on):
+        console.call("POST", "/api/mesh/groups", {"groups": [dict(g, ask_desktop=on, ask_terminal=on, ask_files=on) for g in groups]})
+
+    def box():
+        return user32.FindWindowW(None, "NeoDesk")
+
+    def words(window):
+        out = []
+        kind = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+
+        def one(child, _):
+            text = ctypes.create_unicode_buffer(400)
+            user32.GetWindowTextW(ctypes.c_void_p(child), text, 400)
+            out.append(text.value)
+            return True
+
+        user32.EnumChildWindows(ctypes.c_void_p(window), kind(one), None)
+        return " | ".join(w for w in out if w)
+
+    def states(relay):
+        return [m["state"] for m in map(message, relay.frames) if m.get("type") == "ask"]
+
+    def asked(kind, protocol, button, want):
+        """button: 6 is Yes, 7 No, None lets the time run out"""
+        name = f"{kind}, {want}"
+        try:
+            relay = Relay(console, device, kind)
+            relay.start(protocol)
+            window = wait_for(box, 20, 0.2)
+            text = words(window) if window else ""
+            record("INFO", f"the question: {name}", f"{text} {states(relay)}")
+            picture(f"question-{kind}-{want}")
+            check(f"the question names the account: {name}", "admin" in text, text)
+            others = [f for f in relay.frames if f not in (b"c", b"cr") and message(f).get("type") != "ask"]
+            check(f"nothing of the computer comes before the answer: {name}", not others, others[:2])
+            if button and window:
+                sent = user32.PostMessageW(ctypes.c_void_p(window), 0x0111, button, 0)
+                record("INFO", f"the answer given: {name}", f"{sent} error {ctypes.GetLastError()}")
+            got = wait_for(lambda: [s for s in states(relay) if s != "waiting"], 45, 0.2)
+            check(f"the answer reaches the console: {name}", got == [want], f"{got} {relay.ended}")
+            more = wait_for(lambda: [f for f in relay.frames if f not in (b"c", b"cr") and message(f).get("type") != "ask"], 15, 0.2)
+            check(f"the session {'opens' if want == 'allowed' else 'stays shut'}: {name}", bool(more) == (want == "allowed"), str(more)[:200])
+            relay.close()
+            time.sleep(1)
+        except Exception as e:
+            check(f"the question: {name}", False, repr(e))
+
+    switches(True)
+    asked("desktop", "2", 7, "refused")
+    asked("desktop", "2", 6, "allowed")
+    asked("terminal", "1", 6, "allowed")
+    asked("files", "5", None, "timeout")
+    # Nobody at the unlocked screen: what does the agent do on a locked one?
+    record("INFO", "lock", user32.LockWorkStation())
+    time.sleep(4)
+    try:
+        relay = Relay(console, device, "desktop")
+        relay.start("2")
+        got = wait_for(lambda: [s for s in states(relay) if s != "waiting"], 45, 0.2)
+        record("INFO", "the question on a locked computer", f"{got} {relay.ended}")
+        check("a locked computer opens nothing by itself", got and got != ["allowed"], got)
+        relay.close()
+    except Exception as e:
+        check("the question on a locked computer", False, repr(e))
+    switches(False)
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     WORK.mkdir(parents=True, exist_ok=True)
@@ -351,6 +437,7 @@ def main():
         desktop(device)
     except Exception as e:
         check("the desktop shows in the console", False, repr(e))
+    questions(console, device)
     check("the server still runs", server.poll() is None)
     server.terminate()
 

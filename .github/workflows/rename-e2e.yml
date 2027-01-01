@@ -1925,7 +1925,7 @@ jobs:
           echo "server under test: $(cat server/commit.txt)"
           curl -sSfL --retry 3 -o agent.exe https://github.com/Ylianst/MeshAgent/releases/download/legacy-1.2.6/MeshService64.exe
           echo "cbf10a37fc01f74f2473aeca0a4b391dca6f9d0a8d0300aa7181dbce7bacc51e  agent.exe" | sha256sum -c
-          python -m pip install --quiet cryptography playwright websocket-client
+          python -m pip install --quiet cryptography playwright websocket-client pillow
           python -m playwright install chromium >/dev/null
       - name: The agent with the server
         shell: pwsh
