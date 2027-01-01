@@ -8,11 +8,12 @@ fleet_lib.py.
 import os
 import re
 import shutil
+import time
 from pathlib import Path
 
 import dlp_lib as dlp
 from allowed_lib import invite, need
-from fleet_lib import OUT, finish, run, start_server, wait_for
+from fleet_lib import OUT, finish, run, say, start_server, wait_for
 
 PERSON = "ndperson"
 HOME = Path("/home") / PERSON
@@ -22,6 +23,18 @@ KEPT = Path("/etc/neodesk/neodesk-dataprotection.json")
 def sudo_neodesk(*args):
     """As an administrator types it."""
     return run(["runuser", "-u", os.environ["SUDO_USER"], "--", "sudo", "neodesk", *args], 180)
+
+
+def allow_server():
+    """Right after the join the service may not have the person's server yet,
+    and the command says to run it again."""
+    for _ in range(10):
+        code, out = sudo_neodesk("--allow-server")
+        if code == 0 or "Run the command again" not in out:
+            break
+        say("INFO", "--allow-server", out.splitlines()[-1])
+        time.sleep(2)
+    return code, out
 
 
 def servers():
@@ -51,7 +64,7 @@ def test():
         need("the package is installed, and the app runs for the person", code == 0 and wait_for(servers, 90), f"exit {code} {out[-300:] if code else ''}, {servers()}")
         code, out = run(["runuser", "-l", PERSON, "-c", f"neodesk --join '{invite(console)}'"], 180)
         need("the person joins the server with a link", code == 0, f"exit {code} {out[-300:]}")
-        code, out = sudo_neodesk("--allow-server")
+        code, out = allow_server()
         need("an administrator allows the server", code == 0 and key in out, f"exit {code} {out[-300:]}")
         device = wait_for(lambda: (re.findall(r"^\d{6,}$", sudo_neodesk("--get-id")[1], re.M) or [""])[0], 60)
         password = dlp.device_password()
