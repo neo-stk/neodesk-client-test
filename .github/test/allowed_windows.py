@@ -74,9 +74,6 @@ def companion(console, key, log):
     logs()
     code, _ = run(["msiexec.exe", "/x", msi, "/qn", "/norestart"], 600)
     need("the Companion is removed", wait_for(lambda: not service(COMPANION) and not exe(COMPANION).exists(), 90), f"exit {code}")
-    # Desktop has the same ID with a key of its own
-    status, answer = console("DELETE", f"/api/devices/{device}")
-    say("INFO", "the console deletes the computer", f"HTTP {status} {str(answer)[:200]}")
 
 
 def ui(action, name=""):
