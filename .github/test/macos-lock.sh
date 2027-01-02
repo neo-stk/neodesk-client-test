@@ -1,5 +1,5 @@
 #!/bin/bash
-# The lock of the settings on macOS (neodeskapp/neodesk#542): the person's
+# The lock of the settings on macOS (neo-stk/neodesk#542): the person's
 # server process (the agent the service's install loads) holds it at its
 # main IPC. A command line run as root still changes locked settings, they
 # reach the root service and come back after the agent restarts; the

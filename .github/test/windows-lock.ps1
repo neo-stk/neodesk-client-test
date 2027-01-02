@@ -1,5 +1,5 @@
 # The lock of the settings in the installed service on Windows
-# (neodeskapp/neodesk#439): the service takes a change to a locked setting
+# (neo-stk/neodesk#439): the service takes a change to a locked setting
 # only from an elevated process or from a window that was unlocked, with
 # administrator rights or the unlock PIN, which the service checks itself.
 # This job runs elevated; the person's processes run with a limited token
@@ -141,7 +141,7 @@ $after = (Run $app @('--option', 'enable-keyboard')).Out
 Check 'the unlocked window changes a locked setting' { $after -ne $before } "before '$before' after '$after'"
 
 # 8. Each settings command right after a restart of the service
-# (neodeskapp/neodesk#1251); the window goes first, the service restarts often
+# (neo-stk/neodesk#1251); the window goes first, the service restarts often
 Get-CimInstance Win32_Process -Filter "Name='neodesk.exe'" | Where-Object { $_.CommandLine -match 'neodesk\.exe"?\s*$' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 python (Join-Path $PSScriptRoot 'settings_commands.py') --app $app --restart "Restart-Service -Name 'NeoDesk Desktop' -Force" `
   --settings 'C:\ProgramData\NeoDesk Desktop\config\*2.toml' --out $results

@@ -44,7 +44,7 @@ switch ($a) {
     ipconfig /flushdns | Out-Null
     Start-Process python "`"$test\fake_github.py`" serve $work\releases $work\github 443" -WindowStyle Hidden
     for ($i = 0; $i -lt 30 -and -not (Test-Path "$work\github\ready"); $i++) { Start-Sleep 1 }
-    $tags = @(Invoke-RestMethod 'https://api.github.com/repos/neodeskapp/neodesk-client/releases').tag_name
+    $tags = @(Invoke-RestMethod 'https://api.github.com/repos/neo-stk/neodesk-client/releases').tag_name
     if ("$tags" -ne "desktop-v$version") { throw "the stand-in offers $tags" }
     $version }
   'install-old' { # p1: exe or msi, p2: the test folder. The installed app takes the stand-in's signature instead of the release key's

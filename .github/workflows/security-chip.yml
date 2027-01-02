@@ -87,7 +87,7 @@ jobs:
             *) gh run download "$BUILD" -R "$SRC" -n "$artifact" -D old ;;
           esac
           server=${{ runner.os == 'Windows' && 'neodesk-server-windows-amd64.exe' || 'neodesk-server-linux-amd64' }}
-          gh release download "$SERVER_REF" -R neodeskapp/neodesk -D server -p "$server"
+          gh release download "$SERVER_REF" -R neo-stk/neodesk -D server -p "$server"
           chmod +x "server/$server"
           echo "SERVER_EXE=$(cd server && { pwd -W 2>/dev/null || pwd; })/$server" >> "$GITHUB_ENV"
           wait $chip

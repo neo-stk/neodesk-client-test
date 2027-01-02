@@ -1,5 +1,5 @@
 """The settings commands of an installed app right after its service
-restarted (neodeskapp/neodesk#1251): --option, --password, --config,
+restarted (neo-stk/neodesk#1251): --option, --password, --config,
 --set-unlock-pin and --deploy --id each go out at once, before the app's
 server process listens. Each must say it is done, the running app must have
 the value, and it must still be there after one more restart.

@@ -200,7 +200,7 @@ def stand_in(key):
     server = subprocess.Popen(["sudo", sys.executable, str(HERE / "fake_github.py"), "serve", str(root), str(fake), "443"],
                               stdout=(OUT / "stand-in.log").open("ab"), stderr=subprocess.STDOUT)
     wait_for(lambda: (fake / "ready").exists(), 30, 1)
-    code, out = sh("curl", "-s", "--cacert", fake / "ca.pem", "https://api.github.com/repos/neodeskapp/neodesk-client/releases")
+    code, out = sh("curl", "-s", "--cacert", fake / "ca.pem", "https://api.github.com/repos/neo-stk/neodesk-client/releases")
     check("this machine stands in for GitHub", f'"desktop-v{NEW_VERSION}"' in out, out[-200:])
     served = next(root.rglob("*.dmg"))
     return server, served, fake / "requests.log"

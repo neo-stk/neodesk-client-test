@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag in neodeskapp/neodesk-client"
+        description: "Release tag in neo-stk/neodesk-client"
         required: true
         type: string
       asset:
@@ -40,7 +40,7 @@ jobs:
           set -euo pipefail
           uname -m
           sw_vers
-          gh release download "$TAG" -R neodeskapp/neodesk-client -p "$ASSET" -D dl
+          gh release download "$TAG" -R neo-stk/neodesk-client -p "$ASSET" -D dl
           dmg="$(ls dl/*.dmg | head -n1)"
           xattr -w com.apple.quarantine "0083;$(printf %x "$(date +%s)");Safari;$(uuidgen)" "$dmg"
           echo "DMG=$dmg" >> "$GITHUB_ENV"

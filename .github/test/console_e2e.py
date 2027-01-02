@@ -13,7 +13,7 @@ main (test repo only). One part per job:
                    drive log with a mounted ISO
     win-rules      NeoDesk Headless of desktop_run (a neodesk-headless.yml
                    run), enrolled with a token, then the disk and usage rules
-                   (neodeskapp/neodesk#708, #709) set, followed, checked on
+                   (neo-stk/neodesk#708, #709) set, followed, checked on
                    the runner and lifted, and the uninstall with rules on
     linux-rules    the same on Linux with Headless's deb
     win-pair       a Companion installed by hand with its MSI and no SERVER,
@@ -22,7 +22,7 @@ main (test repo only). One part per job:
                    Desktop while the console shows the sign-in screen: the
                    connection window, the bar and the tray in their session
     win-portable   first sessions to a portable Desktop its person started
-                   without elevation (neodeskapp/neodesk#1169): E2E_MODE
+                   without elevation (neo-stk/neodesk#1169): E2E_MODE
                    new is desktop_run's build, old the released Desktop of
                    the fetch step, standard desktop_run's build started by
                    a person without administrator rights, whose UAC prompt
@@ -233,7 +233,7 @@ REAL = os.environ.get("E2E_REAL", "") == "1"
 RUNS = os.environ.get("E2E_BUILDS", "") == "runs"
 PAIRING = PART in ("win-pair", "win-connect", "linux-pair", "mac-pair", "linux-rules-https", "mac-rules-https")
 # win-desktop: sessions between an old and a new app in both directions and
-# the key exchange version each one ran (neodeskapp/neodesk#728). KX_OLD_SETUP
+# the key exchange version each one ran (neo-stk/neodesk#728). KX_OLD_SETUP
 # is the setup file of the old release, KX_NEW_PORTABLE the folder of the new
 # build's portable program.
 KX = os.environ.get("E2E_KX", "") == "1"
@@ -965,7 +965,7 @@ def standing_by(read):
     reads back as this server's)."""
     value = read(STANDING)
     if value.startswith("{"):
-        # Since neodeskapp/neodesk#716 the app also keeps there that the
+        # Since neo-stk/neodesk#716 the app also keeps there that the
         # server has added it (added_id, added_server); that alone is no
         # waiting
         try:
@@ -1083,7 +1083,7 @@ PF = Path(os.environ.get("ProgramFiles", r"C:\Program Files"))
 # The device audit file the Wazuh agent reads (hbb_common audit/file.rs): in
 # the 64-bit Program Files
 AUDIT_FILE = Path(os.environ.get("ProgramW6432") or os.environ.get("ProgramFiles", r"C:\Program Files")) / "NeoDesk Audit" / "device-audit.json"
-# Where it was before neodeskapp/neodesk-client#270's re-check: a folder there
+# Where it was before neo-stk/neodesk-client#270's re-check: a folder there
 # must be left alone
 OLD_AUDIT_DIR = Path(os.environ.get("ProgramData", r"C:\ProgramData")) / "NeoDesk Audit"
 # The checks of the device audit file fail for a build without it only when asked
@@ -1145,7 +1145,7 @@ def audit_type(l):
 
 
 def device_audit_windows(folder, device_id):
-    """w: the device audit file of the build under test (neodeskapp/neodesk-client#270)."""
+    """w: the device audit file of the build under test (neo-stk/neodesk-client#270)."""
     audit_dir = AUDIT_FILE.parent
     forged = b'{"integration":"neodesk","neodesk":{"forged":true}}\n'
     # A folder at the old ProgramData path, where every user may create one:
@@ -1236,7 +1236,7 @@ def device_audit_windows(folder, device_id):
 
     # The start line comes from the service, before it starts the --server
     # that takes options: an option sent now reaches nobody
-    # (neodeskapp/neodesk#1048, #1172)
+    # (neo-stk/neodesk#1048, #1172)
     check("w: the restarted service's --server listens for options", bool(wait_for(main_pipe_up, 60, 0.5)))
     info("w: neodesk.exe --option nd-audit-file N", cli(folder, "--option", "nd-audit-file", "N"))
     def switched_off():
@@ -1439,7 +1439,7 @@ def win_desktop(c, invite, label):
         with section("k: key exchange versions with the old release on the computer"):
             kx_old_device(c, folder, device_id)
 
-    with section("g: paused connections show as paused (neodeskapp/neodesk#433)"):
+    with section("g: paused connections show as paused (neo-stk/neodesk#433)"):
         # The invite hands out the release; the pause needs the build of desktop_run
         setups = sorted(Path(os.environ.get("RUN_DESKTOP", "")).glob("neodesk-*.exe")) if os.environ.get("RUN_DESKTOP") else []
         if setups:
@@ -1467,7 +1467,7 @@ def win_desktop(c, invite, label):
         check("g: Accept connections, online again and not paused", bool(back) and not back.get("paused"),
               short(peer(device_id), ("id", "live_online", "paused", "status_text", "last_online")))
 
-    # The build under test has the device audit file (neodeskapp/neodesk-client#270):
+    # The build under test has the device audit file (neo-stk/neodesk-client#270):
     # one without it fails here, it isn't skipped
     if setups and piece("base"):
         with section("w: the device audit file of the build under test"):
@@ -1480,14 +1480,14 @@ def win_desktop(c, invite, label):
                 info("w: the build under test has no device audit file; not required")
 
     if setups and piece("base"):
-        with section("o: the organization's update policy (neodeskapp/neodesk-client-test#15)"):
+        with section("o: the organization's update policy (neo-stk/neodesk-client-test#15)"):
             update_policy(device_id, folder)
 
     # The build under test refuses its permanent password when the server
-    # switches unattended access off (neodeskapp/neodesk#1017); a build
+    # switches unattended access off (neo-stk/neodesk#1017); a build
     # without it fails here, it isn't skipped
     if setups and (folder / "neodesk.exe").exists() and (piece("rule") or piece("org")):
-        with section("v: unattended access off in the server's policy (neodeskapp/neodesk#1017)"):
+        with section("v: unattended access off in the server's policy (neo-stk/neodesk#1017)"):
             knows_ua = any(b"nd-unattended-access" in f.read_bytes() for f in [folder / "neodesk.exe", *folder.glob("*.dll")])
             if check("v: the build under test knows the server's unattended access", knows_ua):
                 info("v: neodesk.exe --option nd-audit-file Y", cli(folder, "--option", "nd-audit-file", "Y"))
@@ -1500,7 +1500,7 @@ def win_desktop(c, invite, label):
             kx_new_device(c, folder, device_id)
 
 
-# --- unattended access off in the server's policy (neodeskapp/neodesk#1017) ---
+# --- unattended access off in the server's policy (neo-stk/neodesk#1017) ---
 
 UA_NOTED = "The server's unattended access for this device: {}"
 UA_REFUSED = "The permanent password was not tried: the server switched unattended access off"
@@ -1621,7 +1621,7 @@ def ua_app_accept(folder, device_id, password, label):
         end_sessions()
 
 
-# The computer's line when it ends such sessions (neodeskapp/neodesk#1040)
+# The computer's line when it ends such sessions (neo-stk/neodesk#1040)
 UA_ENDING = "The server switched unattended access off: ending"
 # What the caller is told, as the app's box shows it
 UA_ENDED_TEXT = "switched unattended access off"
@@ -1631,7 +1631,7 @@ def ua_open_session_ends(folder, device_id, password, rule):
     """v: a session the permanent password let in, still open when the
     server switches unattended access off, ends: the computer's log says
     so, the device audit file writes its end with the reason policy, and
-    the caller's box says why (neodeskapp/neodesk#1040). Switches the
+    the caller's box says why (neo-stk/neodesk#1040). Switches the
     access rule on again."""
     lines = audit_lines()
     starts, ends = len(ua_audit_starts()), len(audit_of(lines, "client.session.ended"))
@@ -1702,7 +1702,7 @@ def ua_device_token(device_id):
 
 
 def ua_own_password_report(device_id, password):
-    """Round 2 of neodeskapp/neodesk#1017: the device's own password report
+    """Round 2 of neo-stk/neodesk#1017: the device's own password report
     (POST /api/devices/self/access-policy with password_set, what older
     clients send) makes an access-policy row with unattended access off, but
     no administrator saved it: the server says nothing, and the permanent
@@ -1750,7 +1750,7 @@ SERVER_MANAGED = "nd-server-managed"
 
 def update_policy(device_id, folder):
     """o: the organization's update policy on the installed app
-    (neodeskapp/neodesk#378, #379, neodesk-client-test#15): it sets
+    (neo-stk/neodesk#378, #379, neodesk-client-test#15): it sets
     automatic installs and the channel and marks both as the server's, the
     device can't change them meanwhile, and gets its own values back when
     the policy drops them."""
@@ -1842,7 +1842,7 @@ def unattended_policy(c, device_id, set_password, folder=None):
                                                    if "unattended access" in l or "permanent password" in l.lower()][-12:])
 
 
-# --- key exchange versions (neodeskapp/neodesk#728) ---------------------------
+# --- key exchange versions (neo-stk/neodesk#728) ---------------------------
 
 KX_LINE = r"key exchange version|Secure TCP established"
 
@@ -1916,7 +1916,7 @@ def kx_signal_tcp(folder, device_id, label, app_logs_version):
     """The computer registers over TCP (disable-udp), which runs the secure
     handshake with the signal server: what the server and, when
     app_logs_version, the app say about its key exchange version. With a
-    server of neodeskapp/neodesk#728 a new app runs 1 and an old one 0; an
+    server of neo-stk/neodesk#728 a new app runs 1 and an old one 0; an
     older server says nothing and the new app runs 0."""
     def server_lines():
         log = OUT / "server-new.log"
@@ -1944,7 +1944,7 @@ def kx_signal_tcp(folder, device_id, label, app_logs_version):
     time.sleep(10)
 
 
-# --- unencrypted sessions (neodeskapp/neodesk#786) -----------------------------
+# --- unencrypted sessions (neo-stk/neodesk#786) -----------------------------
 
 UNENCRYPTED_LINE = r"Refused an unencrypted connection|The connection is not encrypted: asking the operator"
 
@@ -1969,7 +1969,7 @@ def log_lines_matching(pattern, limit=400):
 def kx_direct_ip(folder, exe, password, label, refused):
     """A direct IP session (never encrypted) from the program exe to this
     computer, with direct IP access on. refused: the computer is an
-    installed app of neodeskapp/neodesk#786, which ends it; otherwise the
+    installed app of neo-stk/neodesk#786, which ends it; otherwise the
     old release takes it and only a controller of #786 asks the operator
     first. Returns the new lines."""
     cli(folder, "--option", "direct-server", "Y")
@@ -2046,7 +2046,7 @@ def kx_new_device(c, folder, device_id):
     if old.exists():
         kx_direct_ip(folder, old, password, "old app to new computer by IP", refused=True)
     lines = kx_viewer(c, folder, device_id, "Viewer to new computer")
-    info("k: the Viewer's version on the new computer: 1 with a server of neodeskapp/neodesk#728, 0 with an older one",
+    info("k: the Viewer's version on the new computer: 1 with a server of neo-stk/neodesk#728, 0 with an older one",
          [line for line in lines if "Controller connection" in line])
     kx_signal_tcp(folder, device_id, "new app to the signal server", True)
     kx_minimum(c, folder, device_id)
@@ -2299,7 +2299,7 @@ def rc_restart(service_name):
 def win_resource_rules(c, app, device_id, service_name):
     """h: USB storage and optical drives blocked by the server's default
     rules, the report in the console, and everything put back when the
-    rules go (neodeskapp/neodesk#481)."""
+    rules go (neo-stk/neodesk#481)."""
     before = rc_values()
     info("h: the registry before any rule", before)
     rules = {"usb": {"storage_policy": "blocked"}, "optical": {"policy": "blocked"}, "monitors": {"max_count": 1}}
@@ -2370,7 +2370,7 @@ def set_rules(c, rules, service_name, label):
 
 
 def win_monitor_rules(c, device_id, service_name):
-    """j: the monitor rule on Windows (neodeskapp/neodesk#707): two virtual
+    """j: the monitor rule on Windows (neo-stk/neodesk#707): two virtual
     screens next to the runner's own, the extra ones switched off and the
     one left capped at 1920x1080, held when a person raises it again, and
     everything as before when the rule goes."""
@@ -2420,7 +2420,7 @@ def disc_events(c, device_id):
 
 
 def win_disc_log(c, device_id, service_name):
-    """k: Log disc drive use on Windows (neodeskapp/neodesk#710): an ISO
+    """k: Log disc drive use on Windows (neo-stk/neodesk#710): an ISO
     mounted as a disc drive is under Activity as Disc drive used, allowed
     or blocked as the rule says, and nothing is logged with the switch off."""
     iso = WORK / "holiday.iso"
@@ -2458,7 +2458,7 @@ def win_disc_log(c, device_id, service_name):
     info("k: the app's log about drives", app_log_lines(r"drive event|resource"))
 
 
-# --- Disk and usage rules (neodeskapp/neodesk#708, #709) ------------------
+# --- Disk and usage rules (neo-stk/neodesk#708, #709) ------------------
 
 def rc_reports(c, device_id):
     """The device's last report per kind, as the console's rules editor
@@ -2530,7 +2530,7 @@ HEADLESS_WIN = PF / "NeoDesk Headless"
 
 def settings_commands(prefix, app, restart, settings, *more):
     """Each settings command right after a restart of the service
-    (settings_commands.py, neodeskapp/neodesk#1251)."""
+    (settings_commands.py, neo-stk/neodesk#1251)."""
     results = WORK / f"settings-commands-{prefix}.txt"
     words = [part for word in app for part in ("--app", str(word))]
     code, out = run([sys.executable, str(Path(__file__).with_name("settings_commands.py")), *words, "--restart", restart,
@@ -2787,7 +2787,7 @@ def linux_audit_types():
 
 
 def device_audit_headless():
-    """k: the device audit file of NeoDesk Headless (neodeskapp/neodesk-client#270): the
+    """k: the device audit file of NeoDesk Headless (neo-stk/neodesk-client#270): the
     switch, the folder's rights, and the service's stop and start lines."""
     info("k: neodesk --option nd-audit-file Y", sh("sudo neodesk --option nd-audit-file Y")[1].strip()[-200:])
     on = wait_for(lambda: "client.audit_changed" in linux_audit_types(), 30, 2)
@@ -2893,7 +2893,7 @@ def linux_disk_and_usage_rules(c, device_id):
         sh("sudo truncate -s 3G /var/tmp/rbq.img && sudo mkfs.ext4 -q -F -O quota -E quotatype=usrquota /var/tmp/rbq.img && "
            "sudo mkdir -p /home2 /var/tmp/rbskel && sudo mount -o loop /var/tmp/rbq.img /home2 && "
            # An empty home: the runner image's /etc/skel holds its tools, more
-           # than the limit below (neodeskapp/neodesk#1171)
+           # than the limit below (neo-stk/neodesk#1171)
            "sudo useradd -m -k /var/tmp/rbskel -d /home2/rbq rbq")
         info("k: the test user's home", sh("sudo du -sh /home2/rbq /etc/skel")[1].split())
         fits = lambda: sh("sudo -u rbq fallocate -l 1500M /home2/rbq/big; r=$?; sudo rm -f /home2/rbq/big; exit $r")  # noqa: E731
@@ -3244,10 +3244,10 @@ def win_portable_sessions(c):
     capture helper runs as SYSTEM and the launcher, which can't open the
     helper's process, has to take it by its pipe token. The Viewer must see
     Notepad's UAC prompt. Mode new checks the pipe token; control checks the
-    earlier path in desktop_run, old in old_desktop (neodeskapp/neodesk#1170).
+    earlier path in desktop_run, old in old_desktop (neo-stk/neodesk#1170).
     In mode standard the person has no administrator rights: after Elevate a
     separate administrator approves the prompt, and the rest is as in new
-    (neodeskapp/neodesk#1176)."""
+    (neo-stk/neodesk#1176)."""
     if not check("p: known portable mode", MODE in ("new", "standard", "control", "old"), MODE):
         return
     standard = MODE == "standard"
@@ -3515,7 +3515,7 @@ def linux_servers():
 
 
 def linux_sockets():
-    """s: who gets into Desktop's sockets (neodeskapp/neodesk#1143): root
+    """s: who gets into Desktop's sockets (neo-stk/neodesk#1143): root
     may read the person's settings, which shows that the question is
     understood; another program of the person and another account may not,
     and nobody but the app gets into the root service's."""
@@ -3627,7 +3627,7 @@ def build_under_test(version):
 
 def linux_desktop_ready(c):
     """x: NeoDesk Desktop as it runs for a signed-in person on Linux
-    (neodeskapp/neodesk#1043): its ID once it is online."""
+    (neo-stk/neodesk#1043): its ID once it is online."""
     deb = next(iter(sorted(p for p in Path(os.environ.get("RUN_DESKTOP", "run-desktop")).rglob("neodesk-*.deb") if p.is_file())), None)
     if not check("x: the Desktop build's deb is there", bool(deb), deb):
         return
@@ -3655,7 +3655,7 @@ def linux_desktop_ready(c):
 
 
 def linux_desktop(c):
-    """The parts with Desktop on Linux (neodeskapp/neodesk#1017, #1143)."""
+    """The parts with Desktop on Linux (neo-stk/neodesk#1017, #1143)."""
     device_id = linux_desktop_ready(c)
     if not device_id:
         return
@@ -3666,13 +3666,13 @@ def linux_desktop(c):
         held["password"] = value
         info("v: neodesk --password", linux_app("--password", value))
     if piece("rule") or piece("org"):
-        with section("v: unattended access off in the server's policy, on Linux (neodeskapp/neodesk#1017)"):
+        with section("v: unattended access off in the server's policy, on Linux (neo-stk/neodesk#1017)"):
             unattended_policy(c, device_id, set_password)
     if not piece("base"):
         return
-    with section("s: who may talk to Desktop's sockets (neodeskapp/neodesk#1143)"):
+    with section("s: who may talk to Desktop's sockets (neo-stk/neodesk#1143)"):
         linux_sockets()
-    with section("t: terminals only in an active desktop session (neodeskapp/neodesk#1143)"):
+    with section("t: terminals only in an active desktop session (neo-stk/neodesk#1143)"):
         if not held:
             set_password(f"Nd-e2e-{random.randrange(10**6, 10**7)}")
         password = held["password"]
@@ -3975,7 +3975,7 @@ def firewall_rules(app):
 
 
 def check_firewall(prefix, app, product, wanted, when):
-    """The install's firewall choice (neodeskapp/neodesk#1173): with it the
+    """The install's firewall choice (neo-stk/neodesk#1173): with it the
     program has exactly its two rules, without it none, and the choice is
     kept for the next update."""
     rules = firewall_rules(app)
@@ -4137,7 +4137,7 @@ def win_update_generic(c):
 # --- macOS ---
 
 MAC_DAEMON = "system/sk.neode.neodesk_service"
-# The Companion's own jobs since neodeskapp/neodesk#812; a Companion
+# The Companion's own jobs since neo-stk/neodesk#812; a Companion
 # installed before keeps Desktop's until its root service moves it
 MAC_OWN_DAEMON = "system/sk.neode.neodesk-companion_service"
 MAC_OWN_PLIST = Path("/Library/LaunchDaemons/sk.neode.neodesk-companion_service.plist")
@@ -4151,7 +4151,7 @@ def mac_daemon_label():
     return MAC_OWN_DAEMON if MAC_OWN_PLIST.exists() else MAC_DAEMON
 
 def mac_own_jobs(prefix, device_id):
-    """A Companion updated from a release before neodeskapp/neodesk#812 ran
+    """A Companion updated from a release before neo-stk/neodesk#812 ran
     on the launchd jobs and sockets it shared with Desktop. Its root service
     moves it to its own once the update is done (about two minutes)."""
     shared_before = MAC_SHARED_PLIST.exists() and "NeoDesk Companion" in MAC_SHARED_PLIST.read_text(errors="replace")
@@ -4327,7 +4327,7 @@ def mac_old_app_runs_on(prefix, label, old_programs, device_id):
 
 def mac_update_faults(prefix, new_dmg, old_programs, device_id):
     """An image that isn't the signed one is refused, and an update whose
-    app doesn't come up is taken back (neodeskapp/neodesk#1145)."""
+    app doesn't come up is taken back (neo-stk/neodesk#1145)."""
     served = [p for p in SRV.rglob(new_dmg["name"]) if p.is_file()]
     if not check(f"{prefix}: the server keeps the imported dmg", len(served) == 1, served):
         return
@@ -4690,7 +4690,7 @@ def win_update_embedded(c):
     info(f"{prefix}: neodesk.exe --silent-install from the zip", f"exit {exit_code} {out[-300:]}")
     check(f"{prefix}: the zip's program installs NeoDesk Companion with its service",
           bool(wait_for(lambda: service("NeoDesk Companion") == "Running", 180, 3)) and (app / "neodesk.exe").exists(), f"service {service('NeoDesk Companion')}")
-    # An install from before neodeskapp/neodesk#805 writes none: the install
+    # An install from before neo-stk/neodesk#805 writes none: the install
     # is the Companion's package without the managed rules
     info(f"{prefix}: neodesk-install.txt after the zip's --silent-install of {old_version}", install_file_text(app) or "(none)")
     time.sleep(10)
@@ -4723,7 +4723,7 @@ def install_file_text(app):
 
 
 def embedded_install_file(prefix, app, new_zip, new_version, device_id):
-    """neodeskapp/neodesk#805: after the update the install has the
+    """neo-stk/neodesk#805: after the update the install has the
     install-time file Install in the Companion's window writes, and so does
     a --silent-install of the new build from its zip."""
     text = install_file_text(app)
@@ -4889,7 +4889,7 @@ def update_main(new_binary):
         fake_github_off()
 
 
-# --- win-rdp: a person on Remote Desktop (neodeskapp/neodesk#821, #820) ---
+# --- win-rdp: a person on Remote Desktop (neo-stk/neodesk#821, #820) ---
 
 RDP_TOOL = HERE / "windows-rdp.ps1"
 RDP_COMPANY = "E2E Fernhill IT"
@@ -5016,7 +5016,7 @@ def win_install_run_msi(c):
 
 def win_rdp(c):
     """r: the Companion while the person works over Remote Desktop and the
-    console shows the sign-in screen (neodeskapp/neodesk#821). The staff
+    console shows the sign-in screen (neo-stk/neodesk#821). The staff
     member's session goes to the console (the Viewer's Keyboard, Windows
     sessions, Console), where nobody is signed in. The person hears about
     it in their own session: the connection window asks them and shows
@@ -5119,7 +5119,7 @@ def win_rdp(c):
     shot("rdp-end")
 
 def mac_move():
-    """v: a Companion of companion_run (before neodeskapp/neodesk#812, on the
+    """v: a Companion of companion_run (before neo-stk/neodesk#812, on the
     launchd jobs and sockets it shares with Desktop) with its root service,
     then companion_run_next's bundle put in its place and the jobs restarted,
     as the root service's update does. The new Companion moves itself to
@@ -5430,7 +5430,7 @@ def mac_rules(c):
     API port speaks HTTPS, follows the disk rules (read-only disks and
     hidden volumes, with disk images standing in for USB drives) and the
     bandwidth limit, and puts everything back when the rules go
-    (neodeskapp/neodesk#826, #831)."""
+    (neo-stk/neodesk#826, #831)."""
     import platform
 
     prefix = "m"
@@ -5713,7 +5713,7 @@ def linux_companion_rules(c, portal):
     speaks HTTPS, read the rules and report them: the monitor rule against
     Xvfb's one screen and a hidden partition on a loop disk. The rules
     themselves are proven with NeoDesk Headless in linux-rules, which
-    reads them over plain HTTP (neodeskapp/neodesk#826)."""
+    reads them over plain HTTP (neo-stk/neodesk#826)."""
     prefix = "n"
     linux_pair(c, portal)
     # linux_pair ends the Companion's processes: --server again
@@ -5769,7 +5769,7 @@ def keep_app_logs():
         info("app logs not kept", repr(err))
 
 
-# --- the Wazuh agent (neodeskapp/neodesk-client#272) -----------------------
+# --- the Wazuh agent (neo-stk/neodesk-client#272) -----------------------
 
 WAZUH_VERSION = os.environ.get("E2E_WAZUH_VERSION", "4.14.11")
 WAZUH_DIR = WORK / "wazuh"
@@ -5781,7 +5781,7 @@ def wazuh_up():
     certificates and random passwords, written to its env file."""
     script = WORK / "wazuh-up.sh"
     ref = os.environ.get("E2E_WAZUH_UP_REF", "main")
-    code, out = sh(f"curl -fsSL 'https://raw.githubusercontent.com/neodeskapp/neodesk/{ref}/.github/test-wazuh/up.sh' -o '{script}'", 120)
+    code, out = sh(f"curl -fsSL 'https://raw.githubusercontent.com/neo-stk/neodesk/{ref}/.github/test-wazuh/up.sh' -o '{script}'", 120)
     if not check("w: the Wazuh fixture is there", code == 0, out.strip()[-200:]):
         return None
     code, out = sh(f"bash '{script}' start '{WAZUH_VERSION}' '{WAZUH_DIR}'", 1200)
@@ -5894,7 +5894,7 @@ SCRIPT_OUTPUT = 64_000
 
 def fleet_scripts(c, device_id):
     """y: scripts through the console and their results over the heartbeat
-    (neodeskapp/neodesk#731): one that prints 100 kB between two short
+    (neo-stk/neodesk#731): one that prints 100 kB between two short
     ones, sent together. All three results arrive, the large one with the
     end of its output, and it holds none of the others up."""
     big = "[Console]::Out.Write('a' * 100000); [Console]::Out.Write('THE-END')" if WINDOWS else "head -c 100000 /dev/zero | tr '\\0' a; printf THE-END"
@@ -6402,14 +6402,14 @@ def session_started(started, refused, what):
     reported, and the rules of a started session stay unchecked."""
     if not started and refused:
         info(f"w: Headless refused {what}, so the rules of a started session aren't checked with the app here",
-             "contrib/wazuh/agent-check.sh in neodeskapp/neodesk checks them with a real agent and the app's line")
+             "contrib/wazuh/agent-check.sh in neo-stk/neodesk checks them with a real agent and the app's line")
         return False
     return check(f"w: {what}'s start is in the device audit file", bool(started))
 
 
 def wazuh_audit_file(c, wz, device_id, conn, agent_id):
     """w: the device audit file switched on through the Wazuh connection
-    (neodeskapp/neodesk#988, #990, #994 and the switch on top): the pack
+    (neo-stk/neodesk#988, #990, #994 and the switch on top): the pack
     installed through the console, its lists declared, the connection's
     switch writing the file on the device whose agent NeoDesk installed,
     the agent reading it, a session raising the session rule on that
@@ -6984,7 +6984,7 @@ def win_private(path):
 
 def win_wazuh(c, device_id):
     """w: the Wazuh agent job on Windows as NeoDesk Headless's SYSTEM
-    service (neodeskapp/neodesk#949, neodeskapp/neodesk-client#274): a
+    service (neo-stk/neodesk#949, neo-stk/neodesk-client#274): a
     manager under WSL1 on this runner, the MSI installed with its hash,
     the service started, client.keys and ossec.conf for SYSTEM and
     Administrators only, the report's fingerprint, a second install that
@@ -6996,7 +6996,7 @@ def win_wazuh(c, device_id):
     if not env:
         return
     try:
-        # The agents sync is off for a new connection (neodeskapp/neodesk#965)
+        # The agents sync is off for a new connection (neo-stk/neodesk#965)
         status, made = c.json("POST", "/api/integrations/wazuh/connections",
                               {"name": "E2E Wazuh", "api_url": env["WAZUH_API_URL"], "ca_certs": env["CA"], "sync": {"agents": True}})
         made = made.get("data") or made
@@ -7293,7 +7293,7 @@ def check_result(checks, check_id):
 
 def live_version_check(c, wz, device_id, conn, agent_id, manager, on_start):
     """w: the policy's version check on a real Windows agent
-    (neodeskapp/neodesk#1139): it passes when the client's version is the
+    (neo-stk/neodesk#1139): it passes when the client's version is the
     connection's minimum, fails when it is below it, and fails when the
     registry value is missing. The value is in the 64-bit view of
     HKLM\\SOFTWARE only, which the 32-bit agent has to read."""
@@ -7333,7 +7333,7 @@ def live_version_check(c, wz, device_id, conn, agent_id, manager, on_start):
 
 def live_policy(c, wz, device_id, conn, agent_id, manager, on_start, start_mark):
     """w: NeoDesk's configuration-check policy on the agent NeoDesk
-    installed (neodeskapp/neodesk#995): in place with its rights, named in
+    installed (neo-stk/neodesk#995): in place with its rights, named in
     the block, scanned by the agent with no invalid check; a changed policy
     replaces the file; the policy switched off takes file and block line
     away."""
@@ -7377,8 +7377,8 @@ def live_policy(c, wz, device_id, conn, agent_id, manager, on_start, start_mark)
 
 def linux_wazuh(c, device_id):
     """w: the Wazuh agent installed, enrolled and reported on NeoDesk
-    Headless through the console (neodeskapp/neodesk#936, #937, #938 and
-    neodeskapp/neodesk-client#272): a manager in Docker on this runner, an
+    Headless through the console (neo-stk/neodesk#936, #937, #938 and
+    neo-stk/neodesk-client#272): a manager in Docker on this runner, an
     agent installed by hand left alone and suggested, a cancelled install
     that leaves nothing behind, a package with a wrong SHA-512 refused, the
     real one installed and connected, the link registered and reported by
@@ -7401,7 +7401,7 @@ def linux_wazuh(c, device_id):
         up = wait_for(lambda: WazuhAdmin(env).call("GET", "/")["data"].get("api_version"), 300, 10)
         check("w: the manager runs again with its analysis daemon in debug", code == 0 and bool(up), out.strip()[-200:])
         manager = env["WAZUH_API_URL"].split("//", 1)[1].rsplit(":", 1)[0]
-        # The agents sync is off for a new connection (neodeskapp/neodesk#965);
+        # The agents sync is off for a new connection (neo-stk/neodesk#965);
         # connected, the link's proof and the suggestions all come from it
         status, made = c.json("POST", "/api/integrations/wazuh/connections",
                               {"name": "E2E Wazuh", "api_url": env["WAZUH_API_URL"], "ca_certs": env["CA"], "sync": {"agents": True}})
@@ -7514,7 +7514,7 @@ def linux_wazuh(c, device_id):
             live_policy(c, wz, device_id, conn, agent_id, manager, on_start, start_mark)
             wazuh_audit_file(c, wz, device_id, conn, agent_id)
 
-            # Remove, manage, upgrade (neodeskapp/neodesk-client#274)
+            # Remove, manage, upgrade (neo-stk/neodesk-client#274)
             remove_through_neodesk(c, wz, device_id, conn, agent_id, "w: the agent NeoDesk installed removed")
         if piece("manage"):
             manage_hand_agent(c, wz, env, device_id, conn, manager)
@@ -7754,7 +7754,7 @@ def win_session(device_id, password, label, mark):
 
 
 def win_desktop_wazuh(c, invite):
-    """w: the device audit file with the real app on Windows (neodeskapp/neodesk#988,
+    """w: the device audit file with the real app on Windows (neo-stk/neodesk#988,
     #990, #994, #1000): NeoDesk Desktop of the client's main joins a server
     of neodesk's main; a Wazuh manager, indexer and Filebeat under WSL1;
     the content pack through the console; the Wazuh agent installed by
@@ -7904,7 +7904,7 @@ def win_desktop_wazuh(c, invite):
 # --- the run -------------------------------------------------------------
 
 
-# --- device response actions (neodeskapp/neodesk-client#273) ------------
+# --- device response actions (neo-stk/neodesk-client#273) ------------
 
 RESPONSE_TARGET = 10  # seconds from the API call to the device's result
 OUTSIDE_ADDR6 = "2606:4700:4700::1111"
@@ -8856,20 +8856,20 @@ def main():
                 with section("e: silent install from the console"):
                     device_id = win_silent_install(c)
                 if device_id:
-                    with section("o: the organization's update policy (neodeskapp/neodesk-client-test#15)"):
+                    with section("o: the organization's update policy (neo-stk/neodesk-client-test#15)"):
                         update_policy(device_id, PF / "NeoDesk Companion")
-                    with section("h: resource control rules (neodeskapp/neodesk#481)"):
+                    with section("h: resource control rules (neo-stk/neodesk#481)"):
                         win_resource_rules(c, PF / "NeoDesk Companion", device_id, "NeoDesk Companion")
-                    with section("j: monitor rules (neodeskapp/neodesk#707)"):
+                    with section("j: monitor rules (neo-stk/neodesk#707)"):
                         win_monitor_rules(c, device_id, "NeoDesk Companion")
-                    with section("k: Log disc drive use (neodeskapp/neodesk#710)"):
+                    with section("k: Log disc drive use (neo-stk/neodesk#710)"):
                         win_disc_log(c, device_id, "NeoDesk Companion")
         elif PART == "win-rules":
             device_id = None
             with section("j: NeoDesk Headless joins the console"):
                 device_id = win_headless(c)
             if device_id:
-                with section("y: scripts and their results (neodeskapp/neodesk#731)"):
+                with section("y: scripts and their results (neo-stk/neodesk#731)"):
                     fleet_scripts(c, device_id)
                 with section("y: a file goes only where an administrator's path leads (neodesk-client#406)"):
                     fleet_files(c, device_id)
@@ -8879,7 +8879,7 @@ def main():
             with section("k: NeoDesk Headless joins the console"):
                 device_id = linux_headless(c)
             if device_id:
-                with section("y: scripts and their results (neodeskapp/neodesk#731)"):
+                with section("y: scripts and their results (neo-stk/neodesk#731)"):
                     fleet_scripts(c, device_id)
                 with section("y: a file goes only where an administrator's path leads (neodesk-client#406)"):
                     fleet_files(c, device_id)
@@ -8889,17 +8889,17 @@ def main():
             with section("k: NeoDesk Headless joins the console"):
                 device_id = linux_headless(c)
             if device_id:
-                with section("w: the Wazuh agent through the console (neodeskapp/neodesk-client#272)"):
+                with section("w: the Wazuh agent through the console (neo-stk/neodesk-client#272)"):
                     linux_wazuh(c, device_id)
         elif PART == "win-desktop-wazuh":
-            with section("w: the device audit file with NeoDesk Desktop and its Wazuh agent (neodeskapp/neodesk#988, #1000)"):
+            with section("w: the device audit file with NeoDesk Desktop and its Wazuh agent (neo-stk/neodesk#988, #1000)"):
                 win_desktop_wazuh(c, invite)
         elif PART == "win-wazuh":
             device_id = None
             with section("j: NeoDesk Headless joins the console"):
                 device_id = win_headless(c)
             if device_id:
-                with section("w: the Wazuh agent on Windows through the console (neodeskapp/neodesk#949)"):
+                with section("w: the Wazuh agent on Windows through the console (neo-stk/neodesk#949)"):
                     win_wazuh(c, device_id)
         elif PART == "linux-response":
             try:
@@ -8907,7 +8907,7 @@ def main():
                 with section("k: NeoDesk Headless joins the console from its own network namespace"):
                     device_id = linux_headless_ns(c)
                 if device_id:
-                    with section("r: the response actions on Linux (neodeskapp/neodesk-client#273)"):
+                    with section("r: the response actions on Linux (neo-stk/neodesk-client#273)"):
                         linux_response(c, device_id)
             finally:
                 linux_ns_down()
@@ -8916,25 +8916,25 @@ def main():
             with section("j: NeoDesk Headless joins the console"):
                 device_id = win_headless(c)
             if device_id:
-                with section("r: the response actions on Windows (neodeskapp/neodesk-client#273)"):
+                with section("r: the response actions on Windows (neo-stk/neodesk-client#273)"):
                     win_response(c, device_id)
         elif PART == "mac":
             with section("d: quick support on macOS"):
                 mac_quick_support(c, support, label)
         elif PART == "linux-desktop":
-            with section("x: NeoDesk Desktop in a signed-in session on Linux (neodeskapp/neodesk#1043)"):
+            with section("x: NeoDesk Desktop in a signed-in session on Linux (neo-stk/neodesk#1043)"):
                 linux_desktop(c)
         elif PART == "linux-pair":
             with section("b: a Companion on Linux waits for approval"):
                 linux_pair(c, portal)
         elif PART == "linux-rules-https":
-            with section("n: the Companion's rules over HTTPS on Linux (neodeskapp/neodesk#826)"):
+            with section("n: the Companion's rules over HTTPS on Linux (neo-stk/neodesk#826)"):
                 linux_companion_rules(c, portal)
         elif PART == "mac-rules-https":
-            with section("m: the Companion's rules over HTTPS on macOS (neodeskapp/neodesk#826, #831)"):
+            with section("m: the Companion's rules over HTTPS on macOS (neo-stk/neodesk#826, #831)"):
                 mac_rules(c)
         elif PART == "mac-links":
-            with section("l: neodesk:// links with Desktop and the Companion on one Mac (neodeskapp/neodesk#812)"):
+            with section("l: neodesk:// links with Desktop and the Companion on one Mac (neo-stk/neodesk#812)"):
                 mac_links(c)
         elif PART == "mac-pair":
             with section("b: a Companion on macOS waits for approval"):
