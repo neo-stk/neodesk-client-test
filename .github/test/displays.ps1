@@ -1,5 +1,5 @@
 # Screens of this session for the resource rule parts of console_e2e.py
-# (neodeskapp/neodesk#707): list them as JSON, give one a size of its own
+# (neo-stk/neodesk#707): list them as JSON, give one a size of its own
 # (saved, as a person would), add virtual screens, and make a disc image.
 $ErrorActionPreference = 'Stop'
 Add-Type -TypeDefinition @'

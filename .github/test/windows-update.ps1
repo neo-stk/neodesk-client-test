@@ -285,14 +285,14 @@ $oldCName = Msi-Property $oldC.FullName 'ProductName'
 $renamedC = $oldCName -ne 'NeoDesk Companion'
 Info 'old Companion name' "$oldCName (renamed by the update: $renamedC)"
 # A Companion before 0.0.18 derives Desktop's ID from the computer; later
-# ones have an ID of their own (neodeskapp/neodesk#616)
+# ones have an ID of their own (neo-stk/neodesk#616)
 $sharedId = $oldC.Name -match '-(\d+\.\d+\.\d+)(-[^-]+)?-x64\.msi$' -and [version]$Matches[1] -lt [version]'0.0.18'
 Info "old Companion shares Desktop's ID" $sharedId
 Check "Companion MSI keeps the upgrade code of $oldCName" { $oc -and $oc -eq $nc }
 Check 'new Companion MSI product name is NeoDesk Companion' { (Msi-Property $newC.FullName 'ProductName') -eq 'NeoDesk Companion' }
 $silent = @('SERVER=127.0.0.1:21116', "KEY=$key", 'API=http://127.0.0.1:21114')
 # A Companion installed without Desktop: whichever ID it has, the update
-# must keep it (neodeskapp/neodesk#616)
+# must keep it (neo-stk/neodesk#616)
 Clear-Config 'NeoDesk Companion'
 Msi 'old Companion (silent install)' $oldC.FullName 'old-companion.log' $silent | Out-Null
 Start-Sleep 10
@@ -368,7 +368,7 @@ Check 'the silent install joins the server' { Joined (Get-Id $newCDir) }
 $product = Product-Code 'NeoDesk Companion'
 if ($product) { Start-Process msiexec.exe -ArgumentList @('/x', $product, '/qn', '/norestart') -Wait }
 
-# --- Desktop and the Companion on one computer (neodeskapp/neodesk#616) ---
+# --- Desktop and the Companion on one computer (neo-stk/neodesk#616) ---
 # Desktop and a Companion before 0.0.18 derive the same ID from the machine,
 # each with a key of its own. The old Companion joins first, then the old
 # Desktop, whose key the server refuses. After the updates the Companion has
@@ -435,7 +435,7 @@ Check 'both apps: the server refuses neither key after the updates' { $after.Cou
 Info 'both apps: pipes' ((Get-ChildItem \\.\pipe\ -ErrorAction SilentlyContinue | Where-Object { $_.Name -like '*neodesk*' } | ForEach-Object { $_.Name }) -join ', ')
 Info 'both apps: processes' ((Processes) -join ' | ')
 Shot 'both-apps'
-# neodesk:// next to each other (neodeskapp/neodesk#812): Desktop opens the
+# neodesk:// next to each other (neo-stk/neodesk#812): Desktop opens the
 # links and hands the Companion's on; removing one leaves them to the other
 function Link-Command { (Get-ItemProperty -Path 'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Classes\neodesk\shell\open\command' -ErrorAction SilentlyContinue).'(default)' }
 function With-Link($code) { @(Get-CimInstance Win32_Process -Filter "Name='neodesk.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like "*$code*" }) }

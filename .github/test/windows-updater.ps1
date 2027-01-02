@@ -7,7 +7,7 @@
 # With Install updates automatically turned off it must leave the app alone.
 # Runs for the MSI and for the exe install, each with its two firewall rules
 # and installed with FIREWALLRULES=0: the update keeps two rules or none
-# (neodeskapp/neodesk#1173). The MSI without rules needs a target that knows
+# (neo-stk/neodesk#1173). The MSI without rules needs a target that knows
 # the choice, so one after 1.6.1.
 # Env: NEW_DESKTOP (the dev build's MSI and exe), TARGET (the newest
 # release, which Beta takes), STABLE (the newest without a suffix), OUT.
@@ -257,7 +257,7 @@ if ($env:NEXT) {
   ipconfig /flushdns | Out-Null
   $server = Start-Process python -ArgumentList "`"$(Join-Path $PSScriptRoot 'fake_github.py')`" serve `"$root`" `"$fake`" 443" -PassThru -WindowStyle Hidden
   for ($i = 0; $i -lt 30 -and -not (Test-Path (Join-Path $fake 'ready')); $i++) { Start-Sleep 1 }
-  $tags = try { @(Invoke-RestMethod 'https://api.github.com/repos/neodeskapp/neodesk-client/releases').tag_name } catch { "$_" }
+  $tags = try { @(Invoke-RestMethod 'https://api.github.com/repos/neo-stk/neodesk-client/releases').tag_name } catch { "$_" }
   Check 'this machine stands in for GitHub with the next build as its release' { "$tags" -eq "desktop-v$($env:TARGET)" } "$tags"
 }
 # The installed app takes the stand-in's signature instead of the release key's.

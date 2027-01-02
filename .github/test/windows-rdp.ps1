@@ -1,6 +1,6 @@
 # Moves this job's session from the console to Remote Desktop on a GitHub
 # Windows runner, for the parts that check what a person on Remote Desktop
-# sees (neodeskapp/neodesk#821). Afterwards the console is a session of its
+# sees (neo-stk/neodesk#821). Afterwards the console is a session of its
 # own with the sign-in screen, as when the person signed in over Remote
 # Desktop from another computer, and this job keeps running in its session,
 # which keeps drawing. Test repo only; the runner and its account are

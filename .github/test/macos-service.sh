@@ -150,7 +150,7 @@ install_new "/Applications/NeoDesk Desktop.app/Contents/MacOS/NeoDesk Desktop"
 state "NeoDesk Desktop"
 check "NeoDesk Desktop: the service runs" service_running
 check "NeoDesk Desktop: the agent runs" agent_running
-# Who may talk to the app's sockets (neodeskapp/neodesk#1143): root may ask
+# Who may talk to the app's sockets (neo-stk/neodesk#1143): root may ask
 # the person's --server for its settings, which shows that the question is
 # understood; another program of the same account and another account may not,
 # and nobody but the app may talk to the root service
@@ -171,7 +171,7 @@ info "sockets: what the app logged" "$(sudo grep -rhE 'Rejected .*(IPC|ipc)' "$H
 check "sockets: the app itself still reads its settings" sh -c "'/Applications/NeoDesk Desktop.app/Contents/MacOS/NeoDesk Desktop' --get-id | grep -qE '^[0-9]{6,}$'"
 rm -rf "$PROBE"
 # Each settings command right after a restart of the service, and one with
-# only the root service running (neodeskapp/neodesk#1251)
+# only the root service running (neo-stk/neodesk#1251)
 "$PYTHON" "$HERE/settings_commands.py" --app sudo --app "/Applications/NeoDesk Desktop.app/Contents/MacOS/NeoDesk Desktop" \
   --restart "sudo launchctl kickstart -k system/sk.neode.neodesk_service" --restart "launchctl kickstart -k gui/$UID_N/sk.neode.neodesk_server" \
   --without-server "launchctl bootout gui/$UID_N/sk.neode.neodesk_server" --with-server "launchctl load -w $AGENT" \

@@ -371,9 +371,9 @@ notarised "the new Desktop dmg" "$new_dmg" "$new_dmg"
 notarised "Desktop after the update, with its service" "$NEW_APP" "$new_dmg"
 # With the jobs running, the root service holds the device's key pair and
 # stored password and the person's files no longer do
-# (neodeskapp/neodesk#557). The person's settings keep the server through
+# (neo-stk/neodesk#557). The person's settings keep the server through
 # that hand-over: 1.5.0's root service never ran, so the new one starts
-# without a config (neodeskapp/neodesk#642). A release candidate's root
+# without a config (neo-stk/neodesk#642). A release candidate's root
 # service did run, and the update keeps what it holds.
 ROOT_PREFS="/var/root/Library/Preferences/sk.neode.NeoDesk-Desktop"
 for _ in $(seq 1 30); do [ "$(key_hash "$new1")" = "none" ] && break; sleep 2; done
@@ -388,8 +388,8 @@ check "service: the person's settings keep the server key" grep -q "$KEY" "$new2
 check "service: the root service has the server" sudo grep -q "custom-rendezvous-server = '$SERVER_HOST'" "$ROOT_PREFS/NeoDesk Desktop2.toml"
 check "service: a setting of the old app is kept (rename-test-marker)" grep -q "rename-test-marker = 'kept'" "$new2"
 # The 2FA secret and the unlock PIN of 1.5.0 go the same way: they leave the
-# person's files, and the root service holds them (neodeskapp/neodesk#557,
-# neodeskapp/neodesk#680). From a release candidate root keeps the PIN it
+# person's files, and the root service holds them (neo-stk/neodesk#557,
+# neo-stk/neodesk#680). From a release candidate root keeps the PIN it
 # had (set above).
 ROOT2="$ROOT_PREFS/NeoDesk Desktop2.toml"
 root2_copy="$RUNNER_TEMP/root2.toml"

@@ -28,7 +28,7 @@ $startMenu = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\NeoDesk Des
 function Opt($key) { (& $app --option $key 2>$null | Select-Object -Last 1) }
 function Set-Opt($key, $value) { & $app --option $key $value 2>$null | Out-Null }
 function Get-Id { (& $app --get-id 2>$null | Select-Object -Last 1) }
-# The one value every install keeps its version in (neodeskapp/neodesk#1018)
+# The one value every install keeps its version in (neo-stk/neodesk#1018)
 $versionKey = "HKLM:\SOFTWARE\NeoDesk\$service"
 function Installed-Version { (Get-ItemProperty -Path $versionKey -Name Version -ErrorAction SilentlyContinue).Version }
 function App-Version { (& $app --version 2>$null | Select-Object -Last 1) }
@@ -136,7 +136,7 @@ $version = App-Version
 Check 'MSI: the version is in HKLM\SOFTWARE\NeoDesk\NeoDesk Desktop' { $version -and (Installed-Version) -eq $version } "$(Installed-Version) / $version"
 Info 'MSI: what the service wrote (the MSI has only the service to write the value)' ((Service-Version-Lines) -join ' | ')
 # Desktop's MSI with SERVER= installs Desktop with the server as a preset,
-# not a Companion with a fixed server (neodeskapp/neodesk#423)
+# not a Companion with a fixed server (neo-stk/neodesk#423)
 Check 'MSI: SERVER= makes no Companion' { -not ((Get-Content (Join-Path $dir 'neodesk-install.txt') -ErrorAction Stop) -match '^\s*(companion|receiver)\s*=\s*Y') }
 Check 'MSI: SERVER= presets the server' { (Opt 'custom-rendezvous-server') -eq '127.0.0.1:21116' }
 Set-Opt 'custom-rendezvous-server' '127.0.0.1'
@@ -178,7 +178,7 @@ Shot 'msi-over-running'
 
 # A silent exe install over the MSI is refused before it changes anything:
 # its caller reads the failure in the exit status, and the MSI stays
-# installed as it was (neodeskapp/neodesk#1155). Automatic updates are off
+# installed as it was (neo-stk/neodesk#1155). Automatic updates are off
 # above: the first run of this check met one, which had replaced the
 # product it then removed
 $before = "$(Product-Code) $(App-Version) $((Get-CimInstance Win32_Service -Filter "Name='$service'").ProcessId)"
@@ -242,7 +242,7 @@ Shot 'exe-over-running'
 Get-Process neodesk -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle } | Stop-Process -Force
 # A library the install can't replace fails it: another program holds one
 # that isn't the package's file. Free again, the next install replaces it
-# (neodeskapp/neodesk#1161)
+# (neo-stk/neodesk#1161)
 $library = Join-Path $dir 'dylib_virtual_display.dll'
 Add-Content -Path $library -Value 'old' -NoNewline
 $held = [IO.File]::Open($library, 'Open', 'Read', 'Read')
@@ -260,7 +260,7 @@ Start-Sleep 20
 Check 'exe: the service runs after the held library' { (Get-Service $service -ErrorAction Stop).Status -eq 'Running' }
 # A reinstall from a setup file whose name carries an invite of another
 # server: the installer hands the invite's server on, as the MSI's SERVER=
-# does, so the join after it asks for no Unlock (neodeskapp/neodesk#437)
+# does, so the join after it asks for no Unlock (neo-stk/neodesk#437)
 $setup = Join-Path $env:RUNNER_TEMP 'NeoDesk-Setup-localhost_21114_http-ABCDEF23.exe'
 Copy-Item $exe.FullName $setup -Force
 $p = Start-Process $setup -ArgumentList '--silent-install' -PassThru

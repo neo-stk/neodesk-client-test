@@ -1,4 +1,4 @@
-# Update tests of the app rename, in neodeskapp/neodesk-client-test only.
+# Update tests of the app rename, in neo-stk/neodesk-client-test only.
 # The builds come from runs of neodesk-desktop-release.yml and
 # neodesk-companion-release.yml (artifacts only, no release) in the source
 # repository; this workflow installs the last released apps, updates them
@@ -52,7 +52,7 @@ on:
         description: "console: the NeoDesk server release under test (dev is built from main: its release is a draft, which this repository can't read)"
         default: dev
       console_server_ref:
-        description: "console: build the server under test from this branch, tag or commit of neodeskapp/neodesk instead of console_server (empty: the release, or main for dev). mac-join: the same (empty: v4.3.5)"
+        description: "console: build the server under test from this branch, tag or commit of neo-stk/neodesk instead of console_server (empty: the release, or main for dev). mac-join: the same (empty: v4.3.5)"
         default: ""
       companion_run_next:
         description: "console, update parts: a run of the Companion release workflow with a higher version than companion_run, the update the server offers"
@@ -79,7 +79,7 @@ on:
         description: "console, win-desktop: a released Desktop (e.g. desktop-v1.6.0-rc.3) for sessions between it and desktop_run in both directions, with the key exchange version each ran (empty: skipped)"
         default: ""
       require_device_audit:
-        description: "console, win-desktop and linux-rules: fail when the build under test has no device audit file (neodeskapp/neodesk-client#270); its checks run whenever the build has it"
+        description: "console, win-desktop and linux-rules: fail when the build under test has no device audit file (neo-stk/neodesk-client#270); its checks run whenever the build has it"
         type: boolean
         default: false
       console_matrix:
@@ -116,7 +116,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          repository: neodeskapp/neodesk
+          repository: neo-stk/neodesk
           ref: ${{ contains(inputs.jobs, 'mac-join') && (inputs.console_server_ref || 'v4.3.5') || inputs.server_ref }}
           path: server
       - uses: actions/setup-go@v5
@@ -206,7 +206,7 @@ jobs:
           set -euo pipefail
           gh release download "${{ inputs.old_desktop }}" -R "$SRC" -D old -p "neodesk-*-windows-x86_64.msi" -p "neodesk-*-windows-x86_64.exe"
           gh release download "${{ inputs.old_companion }}" -R "$SRC" -D old -p "*-x64.msi" -p "*-x64.exe" -p "*windows-x86_64.msi"
-          gh release download "${{ inputs.server_ref }}" -R neodeskapp/neodesk -D server -p "neodesk-server-windows-amd64.exe"
+          gh release download "${{ inputs.server_ref }}" -R neo-stk/neodesk -D server -p "neodesk-server-windows-amd64.exe"
           gh run download "${{ inputs.desktop_run }}" -R "$SRC" -n neodesk-windows-installers-x86_64 -D new-desktop
           gh run download "${{ inputs.companion_run }}" -R "$SRC" -n neodesk-windows-installers-x86_64 -D new-companion-raw
           mkdir -p new-companion
@@ -247,7 +247,7 @@ jobs:
         run: |
           set -euo pipefail
           gh release download "${{ inputs.old_desktop }}" -R "$SRC" -D old -p "neodesk-*-linux-x86_64.deb" -p "neodesk-*-linux-x86_64.rpm" -p "neodesk-*-linux-x86_64-suse.rpm"
-          gh release download "${{ inputs.server_ref }}" -R neodeskapp/neodesk -D server -p "neodesk-server-linux-amd64"
+          gh release download "${{ inputs.server_ref }}" -R neo-stk/neodesk -D server -p "neodesk-server-linux-amd64"
           gh run download "${{ inputs.desktop_run }}" -R "$SRC" -p "neodesk-*-x86_64.deb" -p "neodesk-*-x86_64-rpms" -D new-raw
           mkdir -p new-desktop && find new-raw -type f -exec cp {} new-desktop/ \;
           # The Companion's tarball is its deb unpacked; the deb is there before
@@ -473,7 +473,7 @@ jobs:
         run: |
           set -euo pipefail
           gh run download "${{ inputs.desktop_run }}" -R "$SRC" -n neodesk-windows-installers-x86_64 -D new-desktop
-          gh release download "${{ inputs.server_ref }}" -R neodeskapp/neodesk -D server -p "neodesk-server-windows-amd64.exe"
+          gh release download "${{ inputs.server_ref }}" -R neo-stk/neodesk -D server -p "neodesk-server-windows-amd64.exe"
           find new-desktop server -type f | sort
       - name: Fetch installer artifacts for the firewall test
         if: inputs.firewall_headless_run != ''
@@ -526,7 +526,7 @@ jobs:
           path: out
 
   # The lock of the settings in the installed service on Windows
-  # (neodeskapp/neodesk#439): elevated and limited processes, Unlock with
+  # (neo-stk/neodesk#439): elevated and limited processes, Unlock with
   # the PIN in the window (windows-lock.ps1).
   lock:
     if: contains(format(' {0} ', inputs.jobs), ' lock ')
@@ -561,7 +561,7 @@ jobs:
           name: lock-windows-results
           path: out
 
-  # The lock of the settings on macOS (neodeskapp/neodesk#542): root's
+  # The lock of the settings on macOS (neo-stk/neodesk#542): root's
   # command line and Unlock against the person's processes (macos-lock.sh).
   lock-mac:
     if: contains(inputs.jobs, 'lock-mac')
@@ -1021,11 +1021,11 @@ jobs:
           if [ -n "$SERVER_REF" ]; then
             echo "sha=$SERVER_REF" >> "$GITHUB_OUTPUT"
           else
-            echo "sha=$(gh release view "${{ inputs.console_server }}" -R neodeskapp/neodesk --json targetCommitish -q .targetCommitish)" >> "$GITHUB_OUTPUT"
+            echo "sha=$(gh release view "${{ inputs.console_server }}" -R neo-stk/neodesk --json targetCommitish -q .targetCommitish)" >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/checkout@v5
         with:
-          repository: neodeskapp/neodesk
+          repository: neo-stk/neodesk
           ref: ${{ steps.commit.outputs.sha }}
           path: server
       - uses: actions/setup-go@v5
@@ -1071,7 +1071,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          repository: neodeskapp/neodesk
+          repository: neo-stk/neodesk
           ref: ${{ (inputs.console_server_ref || (inputs.console_server == 'dev' && 'main' || '')) }}
           path: server
       - uses: actions/setup-go@v5
@@ -1156,13 +1156,13 @@ jobs:
               mkdir -p server-new && cp "server-built/neodesk-server-$suffix" server-new/
               echo "server under test: $SERVER_REF $(cat server-built/commit.txt)"
             else
-              gh release download "${{ inputs.console_server }}" -R neodeskapp/neodesk -D server-new -p "neodesk-server-$suffix"
+              gh release download "${{ inputs.console_server }}" -R neo-stk/neodesk -D server-new -p "neodesk-server-$suffix"
             fi
-            gh release download "${{ inputs.server_ref }}" -R neodeskapp/neodesk -D server-old -p "neodesk-server-$suffix"
+            gh release download "${{ inputs.server_ref }}" -R neo-stk/neodesk -D server-old -p "neodesk-server-$suffix"
           fi
           chmod +x server-new/* server-old/*
           if [ -z "$SERVER_REF" ]; then
-            gh release view "${{ inputs.console_server }}" -R neodeskapp/neodesk --json name,targetCommitish -q '"server under test: " + .name + " " + .targetCommitish'
+            gh release view "${{ inputs.console_server }}" -R neo-stk/neodesk --json name,targetCommitish -q '"server under test: " + .name + " " + .targetCommitish'
           fi
           if [ "${{ matrix.part }}" = win-portable ]; then
             # The portable program of desktop_run (new or control) or the released
